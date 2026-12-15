@@ -1,0 +1,692 @@
+import 'dotenv/config';
+import express from 'express';
+import fs from 'fs';
+import path from 'path';
+import type { Response } from 'express';
+import {
+  getAppUrl,
+  isValidChatId,
+  sanitizeText,
+  STICKER_PATHS,
+  TelegramBotService,
+  type BotPostPayload,
+} from './server/telegramService.ts';
+import {
+  analyzeUrlSecurity,
+  createInstantTelegramSession,
+  createOtpChallenge,
+  extractAndScanLinks,
+  getOtpChallengeByStartToken,
+  getOtpChallengeStatus,
+  inspectFileSecurity,
+  markOtpDeliveredToTelegram,
+  verifyOtpChallenge,
+  verifySessionToken,
+} from './server/securityService.ts';
+import { parseScheduleDocument } from './server/scheduleImportService.ts';
+import {
+  UserbotManager,
+  type AutoBotAlertEvent,
+} from './server/userbotService.ts';
+
+const PORT = Number(process.env.PORT || 3000);
+const isProduction = process.env.NODE_ENV === 'production';
+
+async function startServer() {
+  const app = express();
+  app.set('trust proxy', 1);
+  app.use(express.json({ limit: '8mb' }));
+
+  const telegramBot = new TelegramBotService();
+  telegramBot.setOtpDeepLinkHandler(async (startToken, info) => {
+    const challenge = getOtpChallengeByStartToken(startToken);
+    if (!challenge) {
+      await telegramBot.dispatchToTelegram(info.chatId, {
+        id: `otp_expired_${Date.now()}`,
+        command: '/login_code',
+        title: 'Tasdiqlash kodi muddati tugagan',
+        text: 'Ilovaga qaytib yangi tasdiqlash kodi so‘rang.',
+        sticker: 'shield',
+        stickerPath: STICKER_PATHS.shield,
+        buttons: [],
+        sentLive: true,
+        timestamp: new Date().toISOString(),
+      });
+      return;
+    }
+
+    if (
+      info.username &&
+      info.username.toLowerCase() !== challenge.username.toLowerCase()
+    ) {
+      await telegramBot.dispatchToTelegram(info.chatId, {
+        id: `otp_mismatch_${Date.now()}`,
+        command: '/login_code',
+        title: 'Username mos kelmadi',
+        text: [
+          `Ilovada ${challenge.username} kiritilgan, lekin sizning Telegram username’ingiz ${info.username}.`,
+          `Xavfsizlik uchun ilovada aynan o‘zingizning ${info.username} username’ingizni kiriting va kodni qayta so‘rang.`,
+        ].join('\n'),
+        sticker: 'shield',
+        stickerPath: STICKER_PATHS.shield,
+        buttons: [],
+        sentLive: true,
+        timestamp: new Date().toISOString(),
+      });
+      return;
+    }
+
+    const codePost: BotPostPayload = {
+      id: `otp_tg_${Date.now()}`,
+      command: challenge.purpose === 'link' ? '/link_profile' : '/login_code',
+      title:
+        challenge.purpose === 'link'
+          ? `Qadam Profil Ulash Kodi (${challenge.codeLength} xonali)`
+          : `Qadam Kirish Kodi (${challenge.codeLength} xonali)`,
+      text: [
+        `Foydalanuvchi: ${challenge.username}`,
+        `Tasdiqlash kodingiz: ${challenge.code}`,
+        `Amal qilish muddati: 5 daqiqa`,
+        '',
+        'Ushbu kodni hech kimga bermang. Kodni Qadam ilovasiga kiriting.',
+      ].join('\n'),
+      sticker: 'welcome',
+      stickerPath: STICKER_PATHS.welcome,
+      buttons: [
+        [{ text: '🛡️ Profil xavfsizligi', callbackData: 'menu_security', color: 'rose' }],
+      ],
+      sentLive: true,
+      timestamp: new Date().toISOString(),
+    };
+
+    const delivered = await telegramBot.dispatchToTelegram(info.chatId, codePost);
+    if (delivered) {
+      markOtpDeliveredToTelegram(challenge.username, challenge.purpose, info.telegramId);
+    }
+  });
+  await telegramBot.initialize();
+
+  // Connected SSE clients for automatic incoming Telegram message alerts
+  const sseClients = new Set<{ res: Response; telegramId?: string }>();
+
+  const userbotManager = new UserbotManager(async (alert: AutoBotAlertEvent) => {
+    const sentLive = await telegramBot.dispatchToTelegram(
+      alert.targetTelegramId,
+      alert.post
+    );
+    const payload = JSON.stringify({
+      ...alert,
+      post: { ...alert.post, sentLive },
+    });
+    for (const client of sseClients) {
+      if (
+        !alert.targetTelegramId ||
+        !client.telegramId ||
+        client.telegramId === alert.targetTelegramId
+      ) {
+        client.res.write(`data: ${payload}\n\n`);
+      }
+    }
+  });
+
+  app.use('/api', (req, _res, next) => {
+    telegramBot.observeRequestOrigin(
+      req.get('x-forwarded-host') || req.get('host'),
+      req.get('x-forwarded-proto') || req.protocol
+    );
+    next();
+  });
+
+  // Bot health & config status (never exposes secrets)
+  app.get('/api/bot/status', (_req, res) => {
+    res.json({
+      ...telegramBot.getStatus(),
+      userbotConfigured: userbotManager.getStatus().configured,
+    });
+  });
+
+  // Real-time SSE stream for automatic incoming Telegram alerts
+  app.get('/api/bot/events', (req, res) => {
+    const rawToken = typeof req.query.token === 'string' ? req.query.token : '';
+    const session = verifySessionToken(rawToken);
+    if (!session) {
+      res.status(401).json({ error: 'Avval profilingizni ulang' });
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders();
+
+    const clientEntry = { res, telegramId: session.telegramId };
+    sseClients.add(clientEntry);
+
+    const keepAlive = setInterval(() => {
+      res.write(': ping\n\n');
+    }, 25000);
+
+    req.on('close', () => {
+      clearInterval(keepAlive);
+      sseClients.delete(clientEntry);
+    });
+  });
+
+  // --- Real Telegram Userbot Phone + Code + 2FA Password Auth ---
+  app.get('/api/userbot/status', (req, res) => {
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const session = verifySessionToken(token);
+    res.json(userbotManager.getStatus(session?.id));
+  });
+
+  app.post('/api/userbot/send-code', async (req, res) => {
+    try {
+      const result = await userbotManager.sendPhoneCode({
+        phone: req.body?.phone,
+        displayName: req.body?.displayName,
+        groupName: req.body?.groupName,
+      });
+      res.json(result);
+    } catch (error) {
+      res.status(400).json({
+        error: error instanceof Error ? error.message : 'Telegram kod yuborishda xatolik',
+      });
+    }
+  });
+
+  app.post('/api/userbot/resend-code', async (req, res) => {
+    try {
+      const result = await userbotManager.resendPhoneCode(req.body?.challengeId);
+      res.json(result);
+    } catch (error) {
+      res.status(400).json({
+        error: error instanceof Error ? error.message : 'Kodni qayta yuborishda xatolik',
+      });
+    }
+  });
+
+  app.post('/api/userbot/verify-code', async (req, res) => {
+    try {
+      const result = await userbotManager.verifyPhoneCode({
+        challengeId: req.body?.challengeId,
+        code: req.body?.code,
+      });
+      res.json(result);
+    } catch (error) {
+      res.status(400).json({
+        error: error instanceof Error ? error.message : 'Telegram kodini tasdiqlashda xatolik',
+      });
+    }
+  });
+
+  app.post('/api/userbot/verify-password', async (req, res) => {
+    try {
+      const result = await userbotManager.verifyTwoFactorPassword({
+        challengeId: req.body?.challengeId,
+        password: req.body?.password,
+      });
+      res.json(result);
+    } catch (error) {
+      res.status(400).json({
+        error: error instanceof Error ? error.message : '2-bosqichli parolni tekshirishda xatolik',
+      });
+    }
+  });
+
+  app.post('/api/userbot/disconnect', async (req, res) => {
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const session = verifySessionToken(token);
+    if (session) {
+      await userbotManager.disconnect(session.id);
+    }
+    res.json({ ok: true });
+  });
+
+  // Get Bot Profile (Name, Bio / Short Description, Description, Bot Pic, Description Pic)
+  app.get('/api/bot/profile', (_req, res) => {
+    res.json({ profile: telegramBot.getProfile() });
+  });
+
+  // Update & sync Bot Name, Bio, Description, and optional public Mini App URL
+  app.post('/api/bot/sync-profile', async (req, res) => {
+    const { name, shortDescription, description, miniAppUrl } = req.body ?? {};
+    if (typeof miniAppUrl === 'string' && miniAppUrl.trim()) {
+      telegramBot.setCustomAppUrl(miniAppUrl);
+    }
+    const result = await telegramBot.updateAndSyncProfile({
+      name: typeof name === 'string' ? name : undefined,
+      shortDescription: typeof shortDescription === 'string' ? shortDescription : undefined,
+      description: typeof description === 'string' ? description : undefined,
+    });
+    res.json({ ...result, status: telegramBot.getStatus() });
+  });
+
+  // Instant Telegram @username / Mini App session login & creation (Zero Google Sign-In)
+  app.post('/api/auth/telegram/instant', (req, res) => {
+    try {
+      const result = createInstantTelegramSession({
+        username: req.body?.username,
+        displayName: req.body?.displayName,
+        groupName: req.body?.groupName,
+        telegramId: req.body?.telegramId ? String(req.body.telegramId) : undefined,
+      });
+      res.json(result);
+    } catch (error) {
+      res.status(400).json({
+        error: error instanceof Error ? error.message : 'Telegram @username bilan kirishda xatolik',
+      });
+    }
+  });
+
+  // --- Telegram Username + Real 6/8-digit Bot OTP Auth ---
+  app.post('/api/auth/telegram/request-code', async (req, res) => {
+    try {
+      const codeLength = req.body?.codeLength === 8 ? 8 : 6;
+      const purpose = req.body?.purpose === 'link' ? 'link' : 'login';
+      const challenge = createOtpChallenge({
+        username: req.body?.username,
+        displayName: req.body?.displayName,
+        groupName: req.body?.groupName,
+        codeLength,
+        purpose,
+        telegramId: req.body?.telegramId,
+        phone: req.body?.phone,
+      });
+
+      const botStatus = telegramBot.getStatus();
+      const explicitChatId = isValidChatId(req.body?.chatId) ? req.body.chatId.trim() : undefined;
+      const resolvedChatId = explicitChatId || telegramBot.getChatIdForUsername(challenge.username);
+
+      const liveCodePost: BotPostPayload = {
+        id: `otp_${Date.now()}`,
+        command: purpose === 'link' ? '/link_profile' : '/login_code',
+        title:
+          purpose === 'link'
+            ? `Profilni Ulash Kodi (${codeLength} xonali)`
+            : `Qadam Kirish Kodi (${codeLength} xonali)`,
+        text: [
+          `Foydalanuvchi: ${challenge.username}`,
+          `Tasdiqlash kodingiz: ${challenge.code}`,
+          `Amal qilish muddati: 5 daqiqa`,
+          '',
+          'Ushbu kodni hech kimga bermang. Ilovaga kirish uchun kodni tasdiqlang.',
+        ].join('\n'),
+        sticker: 'welcome',
+        stickerPath: STICKER_PATHS.welcome,
+        buttons: [
+          [{ text: '🛡️ Profil xavfsizligi', callbackData: 'menu_security', color: 'rose' }],
+        ],
+        sentLive: false,
+        timestamp: new Date().toISOString(),
+      };
+
+      let sentLive = false;
+      if (botStatus.liveConnected && resolvedChatId) {
+        sentLive = await telegramBot.dispatchToTelegram(resolvedChatId, liveCodePost);
+        if (sentLive) {
+          markOtpDeliveredToTelegram(challenge.username, purpose, resolvedChatId);
+        }
+      }
+
+      const deepLinkUrl = !sentLive
+        ? telegramBot.getPublicDeepLink(challenge.startToken)
+        : null;
+
+      // Never expose the secret OTP code to the web client when Telegram Bot is live!
+      const safePreviewText = sentLive
+        ? `${challenge.username} uchun haqiqiy ${codeLength} xonali tasdiqlash kodi Telegram botingizga yuborildi. Xavfsizlik uchun kod saytda ko‘rsatilmaydi.`
+        : botStatus.liveConnected
+        ? `${challenge.username} uchun kod tayyor. Haqiqiy kodni Telegramda olish uchun botda Start tugmasini bosing.`
+        : `${challenge.username} uchun oflayn sinov kodi: ${challenge.code}`;
+
+      res.json({
+        username: challenge.username,
+        codeLength,
+        expiresInSeconds: challenge.expiresInSeconds,
+        sentLive,
+        needsBotStart: botStatus.liveConnected && !sentLive,
+        deepLinkUrl,
+        botUsername: botStatus.botUsername || 'QadamTalabaBot',
+        botPost: {
+          ...liveCodePost,
+          text: safePreviewText,
+          sentLive,
+        },
+      });
+    } catch (error) {
+      res.status(400).json({
+        error: error instanceof Error ? error.message : 'Kod yuborishda xatolik',
+      });
+    }
+  });
+
+  app.get('/api/auth/telegram/code-status', (req, res) => {
+    const username = typeof req.query.username === 'string' ? req.query.username : '';
+    const purpose = req.query.purpose === 'link' ? 'link' : 'login';
+    res.json(getOtpChallengeStatus(username, purpose));
+  });
+
+  app.post('/api/auth/telegram/verify', (req, res) => {
+    try {
+      const purpose = req.body?.purpose === 'link' ? 'link' : 'login';
+      const result = verifyOtpChallenge({
+        username: req.body?.username,
+        code: req.body?.code,
+        purpose,
+      });
+      res.json(result);
+    } catch (error) {
+      res.status(400).json({
+        error: error instanceof Error ? error.message : 'Kodni tasdiqlashda xatolik',
+      });
+    }
+  });
+
+  app.get('/api/auth/telegram/session', (req, res) => {
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const session = verifySessionToken(token);
+    if (!session) {
+      res.status(401).json({ error: 'Sessiya faol emas' });
+      return;
+    }
+    res.json({ session });
+  });
+
+  // --- Security Scanners: Link, QR, File/Image & Incoming Sender Identity Guard ---
+  app.post('/api/security/scan-link', (req, res) => {
+    const url = sanitizeText(req.body?.url, 1000);
+    if (!url) {
+      res.status(400).json({ error: 'Tekshirish uchun havola kiriting' });
+      return;
+    }
+    const report = analyzeUrlSecurity(url, 'link');
+    res.json({ report });
+  });
+
+  app.post('/api/security/scan-qr', (req, res) => {
+    const payload = sanitizeText(req.body?.payload, 1000);
+    if (!payload) {
+      res.status(400).json({ error: 'QR kod tarkibi topilmadi' });
+      return;
+    }
+    const report = analyzeUrlSecurity(payload, 'qr');
+    res.json({ report });
+  });
+
+  app.post('/api/security/scan-file', (req, res) => {
+    const fileName = sanitizeText(req.body?.fileName, 180);
+    const mimeType = sanitizeText(req.body?.mimeType || '', 100);
+    const sizeBytes = Number(req.body?.sizeBytes || 0);
+    const headerHex = sanitizeText(req.body?.headerHex || '', 64);
+    const sha256 = sanitizeText(req.body?.sha256 || '', 128);
+
+    if (!fileName) {
+      res.status(400).json({ error: 'Fayl nomi kiritilishi shart' });
+      return;
+    }
+
+    const report = inspectFileSecurity({
+      fileName,
+      mimeType,
+      sizeBytes,
+      headerHex,
+      sha256: sha256 || undefined,
+    });
+    res.json({ report });
+  });
+
+  app.post('/api/bot/incoming-guard', async (req, res) => {
+    const fullName = sanitizeText(req.body?.fullName || 'Noma’lum foydalanuvchi', 80);
+    const telegramId = sanitizeText(req.body?.telegramId || '784512093', 32);
+    const username = sanitizeText(req.body?.username || '', 64);
+    const phone = sanitizeText(req.body?.phone || '', 24);
+    const contentType = sanitizeText(req.body?.contentType || 'matn', 20) as
+      | 'matn'
+      | 'rasm'
+      | 'video'
+      | 'fayl'
+      | 'qr';
+    const previewText = sanitizeText(req.body?.previewText || '', 800);
+    const fileName = sanitizeText(req.body?.fileName || '', 180);
+    const mimeType = sanitizeText(req.body?.mimeType || '', 100);
+    const sizeBytes = Number(req.body?.sizeBytes || 0);
+    const headerHex = sanitizeText(req.body?.headerHex || '', 64);
+    const qrPayload = sanitizeText(req.body?.qrPayload || '', 1000);
+    const chatId = req.body?.chatId;
+
+    let report = null;
+    if (contentType === 'qr' && qrPayload) {
+      report = analyzeUrlSecurity(qrPayload, 'qr');
+    } else if ((contentType === 'fayl' || contentType === 'rasm' || contentType === 'video') && fileName) {
+      report = inspectFileSecurity({ fileName, mimeType, sizeBytes, headerHex });
+    } else if (previewText) {
+      const links = extractAndScanLinks(previewText);
+      if (links.length > 0) {
+        report = links[0];
+      }
+    }
+
+    const mediaLabel =
+      contentType === 'rasm'
+        ? 'Rasm'
+        : contentType === 'video'
+        ? 'Video'
+        : contentType === 'fayl'
+        ? 'Fayl'
+        : contentType === 'qr'
+        ? 'QR kod'
+        : 'Xabar';
+
+    const identityLines = [
+      `Yuboruvchi: ${fullName}`,
+      `Telegram ID: ${telegramId}`,
+      username ? `Username: ${username.startsWith('@') ? username : `@${username}`}` : null,
+      phone ? `Telefon: ${phone}` : null,
+      `Kelgan kontent: ${mediaLabel}${fileName ? ` (${fileName})` : ''}`,
+      previewText ? `Matn: ${previewText}` : null,
+      report ? `Xavfsizlik xulosasi: ${report.title}` : 'Xavfsizlik xulosasi: Oddiy xabar, havfli havola topilmadi',
+    ].filter(Boolean);
+
+    const post: BotPostPayload = {
+      id: `guard_${Date.now()}`,
+      command: '/security_guard',
+      title: `Kiruvchi ${mediaLabel} Nazorati`,
+      text: identityLines.join('\n'),
+      sticker: report?.verdict === 'dangerous' ? 'homework' : 'welcome',
+      stickerPath:
+        report?.verdict === 'dangerous' ? STICKER_PATHS.homework : STICKER_PATHS.welcome,
+      buttons: [
+        [
+          { text: '🛡️ Havola / QR tekshirish', callbackData: 'menu_security', color: 'rose' },
+          { text: '🔗 Profilni ulash', callbackData: 'menu_profile_link', color: 'emerald' },
+        ],
+      ],
+      sentLive: false,
+      timestamp: new Date().toISOString(),
+    };
+
+    const sentLive = await telegramBot.dispatchToTelegram(chatId, post);
+    res.json({
+      post: { ...post, sentLive },
+      report,
+      senderGuard: {
+        fullName,
+        telegramId,
+        username: username || undefined,
+        phone: phone || undefined,
+        contentType,
+        previewText: previewText || undefined,
+        fileName: fileName || undefined,
+      },
+    });
+  });
+
+  // --- Schedule Document / Image Import (AI + CSV/JSON) ---
+  app.post('/api/schedule/parse-document', async (req, res) => {
+    try {
+      const fileName = sanitizeText(req.body?.fileName || 'jadval.jpg', 180);
+      const mimeType = sanitizeText(req.body?.mimeType || 'image/jpeg', 100);
+      const base64Data =
+        typeof req.body?.base64Data === 'string' ? req.body.base64Data.slice(0, 7_000_000) : undefined;
+      const textContent =
+        typeof req.body?.textContent === 'string' ? req.body.textContent.slice(0, 30_000) : undefined;
+
+      if (!base64Data && !textContent) {
+        res.status(400).json({ error: 'Rasm, PDF yoki matnli fayl yuklang' });
+        return;
+      }
+
+      const items = await parseScheduleDocument({
+        fileName,
+        mimeType,
+        base64Data,
+        textContent,
+      });
+
+      res.json({ items });
+    } catch (error) {
+      res.status(400).json({
+        error: error instanceof Error ? error.message : 'Jadvalni o‘qishda xatolik yuz berdi',
+      });
+    }
+  });
+
+  // Trigger /start or interactive menu simulation + optional live Telegram send
+  app.post('/api/bot/start', async (req, res) => {
+    const studentName = sanitizeText(req.body?.studentName || 'Talaba', 60) || 'Talaba';
+    const chatId = req.body?.chatId;
+    if (chatId !== undefined && chatId !== '' && !isValidChatId(chatId)) {
+      res.status(400).json({ error: 'Noto‘g‘ri Telegram Chat ID formati' });
+      return;
+    }
+
+    const post = telegramBot.buildStartMenu(studentName);
+    const sentLive = await telegramBot.dispatchToTelegram(chatId, post);
+    res.json({ post: { ...post, sentLive } });
+  });
+
+  // Dispatch homework post + premium sticker to Telegram Bot
+  app.post('/api/bot/send-homework', async (req, res) => {
+    const subject = sanitizeText(req.body?.subject, 100);
+    const title = sanitizeText(req.body?.title, 160);
+    const description = sanitizeText(req.body?.description || '', 500);
+    const dueDate = sanitizeText(req.body?.dueDate, 32);
+    const priority = sanitizeText(req.body?.priority || 'Muhim', 20);
+    const chatId = req.body?.chatId;
+
+    if (!subject || !title || !dueDate) {
+      res.status(400).json({ error: 'Fan, vazifa nomi va muddat kiritilishi shart' });
+      return;
+    }
+    if (chatId !== undefined && chatId !== '' && !isValidChatId(chatId)) {
+      res.status(400).json({ error: 'Noto‘g‘ri Telegram Chat ID formati' });
+      return;
+    }
+
+    const appUrl = getAppUrl();
+    const post: BotPostPayload = {
+      id: `hw_${Date.now()}`,
+      command: '/vazifalar',
+      title: `Yangi Uyga Vazifa: ${subject}`,
+      text: [
+        `Topshiriq: ${title}`,
+        description ? `Izoh: ${description}` : '',
+        `Muddat: ${dueDate} · Muhimlik: ${priority}`,
+        '',
+        'Vazifani bajarib +25 XP oling va reytingda ko‘tariling!',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      sticker: 'homework',
+      stickerPath: STICKER_PATHS.homework,
+      buttons: [
+        [
+          { text: '✅ Bajarildi deb belgilash', callbackData: 'menu_homeworks', color: 'emerald' },
+          { text: '📅 Dars jadvali', callbackData: 'menu_schedule', color: 'violet' },
+        ],
+        [{ text: '✨ Mini Appda ochish', webAppUrl: `${appUrl}/?mode=miniapp`, color: 'azure' }],
+      ],
+      sentLive: false,
+      timestamp: new Date().toISOString(),
+    };
+
+    const sentLive = await telegramBot.dispatchToTelegram(chatId, post);
+    res.json({ post: { ...post, sentLive } });
+  });
+
+  // Dispatch exam reminder + sticker to Telegram Bot
+  app.post('/api/bot/send-exam', async (req, res) => {
+    const subject = sanitizeText(req.body?.subject, 100);
+    const examDate = sanitizeText(req.body?.examDate, 32);
+    const examTime = sanitizeText(req.body?.examTime, 10);
+    const room = sanitizeText(req.body?.room, 40);
+    const format = sanitizeText(req.body?.format || 'Test', 20);
+    const chatId = req.body?.chatId;
+
+    if (!subject || !examDate || !examTime || !room) {
+      res.status(400).json({ error: 'Imtihon ma’lumotlari to‘liq emas' });
+      return;
+    }
+    if (chatId !== undefined && chatId !== '' && !isValidChatId(chatId)) {
+      res.status(400).json({ error: 'Noto‘g‘ri Telegram Chat ID formati' });
+      return;
+    }
+
+    const appUrl = getAppUrl();
+    const post: BotPostPayload = {
+      id: `ex_${Date.now()}`,
+      command: '/imtihonlar',
+      title: `Imtihon Eslatmasi: ${subject}`,
+      text: [
+        `Sana: ${examDate} · Soat: ${examTime}`,
+        `Auditoriya: ${room} · Format: ${format}`,
+        '',
+        'Tayyorgarlikni tekshiring va imtihondan 15 daqiqa oldin auditoriyada bo‘ling.',
+      ].join('\n'),
+      sticker: 'trophy',
+      stickerPath: STICKER_PATHS.trophy,
+      buttons: [
+        [
+          { text: '📊 Baholarni ko‘rish', callbackData: 'menu_grades', color: 'amber' },
+          { text: '🏆 Peshqadamlar', callbackData: 'menu_leaderboard', color: 'cyan' },
+        ],
+        [{ text: '✨ Mini Appda ochish', webAppUrl: `${appUrl}/?mode=miniapp`, color: 'azure' }],
+      ],
+      sentLive: false,
+      timestamp: new Date().toISOString(),
+    };
+
+    const sentLive = await telegramBot.dispatchToTelegram(chatId, post);
+    res.json({ post: { ...post, sentLive } });
+  });
+
+  // Telegram Webhook endpoint
+  app.post('/api/bot/webhook', async (req, res) => {
+    await telegramBot.handleIncomingUpdate(req.body);
+    res.json({ ok: true });
+  });
+
+  if (!isProduction) {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Qadam server running on http://0.0.0.0:${PORT}`);
+  });
+}
+
+void startServer();

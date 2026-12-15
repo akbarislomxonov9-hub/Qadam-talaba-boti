@@ -1,0 +1,6 @@
+{
+  "name": "Qadam",
+  "description": "Talabalar uchun iOS 18 Liquid Glass uslubidagi dars jadvali, uyga vazifa va imtihon eslatmalari, baholar nazorati, peshqadamlar jadvali hamda ulangan Telegram bot va Mini App ekotizimi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

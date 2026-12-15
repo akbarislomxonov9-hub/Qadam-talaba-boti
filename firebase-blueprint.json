@@ -1,0 +1,137 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private student profile containing PII and Telegram linkage",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "groupName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "telegramUsername": { "type": "string", "maxLength": 64 },
+        "telegramChatId": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "groupName", "createdAt", "updatedAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public non-PII student ranking entry for the leaderboard",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "groupName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "xp": { "type": "number" },
+        "gpa": { "type": "number" },
+        "completedHomeworks": { "type": "number" },
+        "streakDays": { "type": "number" },
+        "isPublic": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "groupName", "xp", "gpa", "completedHomeworks", "streakDays", "isPublic", "updatedAt"]
+    },
+    "ScheduleItem": {
+      "title": "ScheduleItem",
+      "description": "A single class session in a student weekly timetable",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dayOfWeek": { "type": "string", "enum": ["Dushanba", "Seshanba", "Chorshanba", "Payshanba", "Juma", "Shanba"] },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "teacher": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "room": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "startTime": { "type": "string", "minLength": 5, "maxLength": 5, "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" },
+        "endTime": { "type": "string", "minLength": 5, "maxLength": 5, "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" },
+        "lessonType": { "type": "string", "enum": ["Ma'ruza", "Amaliyot", "Laboratoriya", "Seminar"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "dayOfWeek", "subject", "teacher", "room", "startTime", "endTime", "lessonType", "createdAt", "updatedAt"]
+    },
+    "HomeworkItem": {
+      "title": "HomeworkItem",
+      "description": "Student homework task with deadline and Telegram dispatch state",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "dueDate": { "type": "string", "minLength": 10, "maxLength": 32 },
+        "priority": { "type": "string", "enum": ["Muhim", "O'rta", "Oddiy"] },
+        "status": { "type": "string", "enum": ["pending", "completed"] },
+        "sentToTelegram": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "subject", "title", "description", "dueDate", "priority", "status", "sentToTelegram", "createdAt", "updatedAt"]
+    },
+    "ExamItem": {
+      "title": "ExamItem",
+      "description": "Scheduled exam day with room, format, and Telegram reminder tracking",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "examDate": { "type": "string", "minLength": 10, "maxLength": 32 },
+        "examTime": { "type": "string", "minLength": 5, "maxLength": 5, "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" },
+        "room": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "format": { "type": "string", "enum": ["Yozma", "Test", "Og'zaki", "Amaliy"] },
+        "remindedOnTelegram": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "subject", "examDate", "examTime", "room", "format", "remindedOnTelegram", "createdAt", "updatedAt"]
+    },
+    "GradeItem": {
+      "title": "GradeItem",
+      "description": "Academic grade entry for GPA and subject progress tracking",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "assessmentType": { "type": "string", "enum": ["Oraliq nazorat", "Yakuniy nazorat", "Joriy baho", "Amaliy ish"] },
+        "score": { "type": "number" },
+        "maxScore": { "type": "number" },
+        "credits": { "type": "number" },
+        "date": { "type": "string", "minLength": 10, "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "subject", "assessmentType", "score", "maxScore", "credits", "date", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private student profile with email and Telegram IDs"
+    },
+    "/leaderboard/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Public student leaderboard entries without PII"
+    },
+    "/schedules/{scheduleId}": {
+      "schema": { "$ref": "#/entities/ScheduleItem" },
+      "description": "Student weekly class timetable items"
+    },
+    "/homeworks/{homeworkId}": {
+      "schema": { "$ref": "#/entities/HomeworkItem" },
+      "description": "Student homework assignments"
+    },
+    "/exams/{examId}": {
+      "schema": { "$ref": "#/entities/ExamItem" },
+      "description": "Student exam dates and reminders"
+    },
+    "/grades/{gradeId}": {
+      "schema": { "$ref": "#/entities/GradeItem" },
+      "description": "Student subject grades"
+    }
+  }
+}

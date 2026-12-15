@@ -1,0 +1,266 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Primitives ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerified() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidTimeHHMM(val) {
+      return val is string && val.size() == 5 && val.matches('^([01]\\d|2[0-3]):[0-5]\\d$');
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'groupName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'groupName', 'telegramUsername', 'telegramChatId', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.groupName is string && data.groupName.size() >= 1 && data.groupName.size() <= 40
+        && (!('telegramUsername' in data) || (data.telegramUsername is string && data.telegramUsername.size() <= 64))
+        && (!('telegramChatId' in data) || (data.telegramChatId is string && data.telegramChatId.size() <= 32))
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidLeaderboardEntry(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'groupName', 'xp', 'gpa', 'completedHomeworks', 'streakDays', 'isPublic', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'groupName', 'xp', 'gpa', 'completedHomeworks', 'streakDays', 'isPublic', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.groupName is string && data.groupName.size() >= 1 && data.groupName.size() <= 40
+        && data.xp is number && data.xp >= 0 && data.xp <= 100000
+        && data.gpa is number && data.gpa >= 0 && data.gpa <= 5
+        && data.completedHomeworks is number && data.completedHomeworks >= 0 && data.completedHomeworks <= 5000
+        && data.streakDays is number && data.streakDays >= 0 && data.streakDays <= 3650
+        && data.isPublic is bool && data.isPublic == true
+        && data.updatedAt == request.time;
+    }
+
+    function isValidScheduleItem(data, scheduleId) {
+      return data.keys().hasAll(['id', 'ownerId', 'dayOfWeek', 'subject', 'teacher', 'room', 'startTime', 'endTime', 'lessonType', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'dayOfWeek', 'subject', 'teacher', 'room', 'startTime', 'endTime', 'lessonType', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == scheduleId
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.dayOfWeek in ['Dushanba', 'Seshanba', 'Chorshanba', 'Payshanba', 'Juma', 'Shanba']
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 100
+        && data.teacher is string && data.teacher.size() >= 1 && data.teacher.size() <= 80
+        && data.room is string && data.room.size() >= 1 && data.room.size() <= 40
+        && isValidTimeHHMM(data.startTime)
+        && isValidTimeHHMM(data.endTime)
+        && data.lessonType in ["Ma'ruza", 'Amaliyot', 'Laboratoriya', 'Seminar']
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidHomeworkItem(data, homeworkId) {
+      return data.keys().hasAll(['id', 'ownerId', 'subject', 'title', 'description', 'dueDate', 'priority', 'status', 'sentToTelegram', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'subject', 'title', 'description', 'dueDate', 'priority', 'status', 'sentToTelegram', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == homeworkId
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 100
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.description is string && data.description.size() <= 1000
+        && data.dueDate is string && data.dueDate.size() >= 10 && data.dueDate.size() <= 32
+        && data.priority in ['Muhim', "O'rta", 'Oddiy']
+        && data.status in ['pending', 'completed']
+        && data.sentToTelegram is bool
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidExamItem(data, examId) {
+      return data.keys().hasAll(['id', 'ownerId', 'subject', 'examDate', 'examTime', 'room', 'format', 'remindedOnTelegram', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'subject', 'examDate', 'examTime', 'room', 'format', 'remindedOnTelegram', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == examId
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 100
+        && data.examDate is string && data.examDate.size() >= 10 && data.examDate.size() <= 32
+        && isValidTimeHHMM(data.examTime)
+        && data.room is string && data.room.size() >= 1 && data.room.size() <= 40
+        && data.format in ['Yozma', 'Test', "Og'zaki", 'Amaliy']
+        && data.remindedOnTelegram is bool
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidGradeItem(data, gradeId) {
+      return data.keys().hasAll(['id', 'ownerId', 'subject', 'assessmentType', 'score', 'maxScore', 'credits', 'date', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'subject', 'assessmentType', 'score', 'maxScore', 'credits', 'date', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == gradeId
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 100
+        && data.assessmentType in ['Oraliq nazorat', 'Yakuniy nazorat', 'Joriy baho', 'Amaliy ish']
+        && data.score is number && data.score >= 0 && data.score <= 100
+        && data.maxScore is number && data.maxScore >= 1 && data.maxScore <= 100
+        && data.credits is number && data.credits >= 1 && data.credits <= 10
+        && data.date is string && data.date.size() >= 10 && data.date.size() <= 32
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Private User Profiles (PII Isolated to Owner Only)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'groupName', 'telegramUsername', 'telegramChatId', 'updatedAt']);
+      allow delete: if isValidId(userId) && isOwner(userId);
+    }
+
+    // 2. Public Student Leaderboard (Zero PII, Explicitly Evaluated List)
+    match /leaderboard/{userId} {
+      allow get: if isValidId(userId) && existing().isPublic == true;
+      allow list: if existing().isPublic == true && existing().xp is number;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidLeaderboardEntry(incoming(), userId);
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidLeaderboardEntry(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'groupName', 'xp', 'gpa', 'completedHomeworks', 'streakDays', 'isPublic', 'updatedAt']);
+      allow delete: if isValidId(userId) && isOwner(userId);
+    }
+
+    // 3. Class Schedules (Owner-Scoped)
+    match /schedules/{scheduleId} {
+      allow get: if isValidId(scheduleId) && isVerified() && existing().ownerId == request.auth.uid;
+      allow list: if isVerified() && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(scheduleId)
+        && isVerified()
+        && isValidScheduleItem(incoming(), scheduleId)
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(scheduleId)
+        && isVerified()
+        && existing().ownerId == request.auth.uid
+        && isValidScheduleItem(incoming(), scheduleId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['dayOfWeek', 'subject', 'teacher', 'room', 'startTime', 'endTime', 'lessonType', 'updatedAt']);
+      allow delete: if isValidId(scheduleId) && isVerified() && existing().ownerId == request.auth.uid;
+    }
+
+    // 4. Homework Assignments (Owner-Scoped with Action-Based Updates)
+    match /homeworks/{homeworkId} {
+      allow get: if isValidId(homeworkId) && isVerified() && existing().ownerId == request.auth.uid;
+      allow list: if isVerified() && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(homeworkId)
+        && isVerified()
+        && isValidHomeworkItem(incoming(), homeworkId)
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(homeworkId)
+        && isVerified()
+        && existing().ownerId == request.auth.uid
+        && isValidHomeworkItem(incoming(), homeworkId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && (
+          // Action: Toggle Status
+          (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+          ||
+          // Action: Mark Sent to Telegram
+          (incoming().diff(existing()).affectedKeys().hasOnly(['sentToTelegram', 'updatedAt']))
+          ||
+          // Action: Edit Details
+          (incoming().diff(existing()).affectedKeys().hasOnly(['subject', 'title', 'description', 'dueDate', 'priority', 'updatedAt']))
+        );
+      allow delete: if isValidId(homeworkId) && isVerified() && existing().ownerId == request.auth.uid;
+    }
+
+    // 5. Exam Dates (Owner-Scoped with Action-Based Updates)
+    match /exams/{examId} {
+      allow get: if isValidId(examId) && isVerified() && existing().ownerId == request.auth.uid;
+      allow list: if isVerified() && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(examId)
+        && isVerified()
+        && isValidExamItem(incoming(), examId)
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(examId)
+        && isVerified()
+        && existing().ownerId == request.auth.uid
+        && isValidExamItem(incoming(), examId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && (
+          // Action: Mark Telegram Reminder Sent
+          (incoming().diff(existing()).affectedKeys().hasOnly(['remindedOnTelegram', 'updatedAt']))
+          ||
+          // Action: Edit Exam Details
+          (incoming().diff(existing()).affectedKeys().hasOnly(['subject', 'examDate', 'examTime', 'room', 'format', 'updatedAt']))
+        );
+      allow delete: if isValidId(examId) && isVerified() && existing().ownerId == request.auth.uid;
+    }
+
+    // 6. Grades Tracker (Owner-Scoped)
+    match /grades/{gradeId} {
+      allow get: if isValidId(gradeId) && isVerified() && existing().ownerId == request.auth.uid;
+      allow list: if isVerified() && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(gradeId)
+        && isVerified()
+        && isValidGradeItem(incoming(), gradeId)
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(gradeId)
+        && isVerified()
+        && existing().ownerId == request.auth.uid
+        && isValidGradeItem(incoming(), gradeId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['subject', 'assessmentType', 'score', 'maxScore', 'credits', 'date', 'updatedAt']);
+      allow delete: if isValidId(gradeId) && isVerified() && existing().ownerId == request.auth.uid;
+    }
+  }
+}

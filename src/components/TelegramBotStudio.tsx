@@ -1,0 +1,1513 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { motion } from 'motion/react';
+import jsQR from 'jsqr';
+import {
+  AlertTriangle,
+  Bot,
+  Check,
+  CheckCircle2,
+  Copy,
+  Download,
+  FileSearch,
+  Link2,
+  QrCode,
+  RefreshCw,
+  Send,
+  ShieldAlert,
+  ShieldCheck,
+  Smartphone,
+  Sparkles,
+  Upload,
+  UserCheck,
+} from 'lucide-react';
+import {
+  BOT_AVATAR_IMAGE,
+  BOT_DESCRIPTION_BANNER_IMAGE,
+  PREMIUM_STICKERS,
+  STICKER_DIPLOMA_IMAGE,
+  STICKER_HOMEWORK_IMAGE,
+  STICKER_SCHEDULE_IMAGE,
+  STICKER_SHIELD_IMAGE,
+  STICKER_TROPHY_IMAGE,
+  STICKER_WELCOME_IMAGE,
+} from '../data/seedData';
+import type {
+  BotMessage,
+  ButtonColorVariant,
+  ExamItem,
+  GradeItem,
+  HomeworkItem,
+  IncomingSenderInfo,
+  LeaderboardEntry,
+  ScheduleItem,
+  SecurityScanReport,
+  TelegramSessionUser,
+} from '../types/qadam';
+
+interface BotProfileState {
+  name: string;
+  username: string;
+  shortDescription: string;
+  description: string;
+  avatarPath: string;
+  descriptionPicPath: string;
+}
+
+interface TelegramBotStudioProps {
+  studentName: string;
+  studentGroup: string;
+  telegramSession: TelegramSessionUser | null;
+  schedules: ScheduleItem[];
+  homeworks: HomeworkItem[];
+  exams: ExamItem[];
+  grades: GradeItem[];
+  leaderboard: LeaderboardEntry[];
+  currentXp: number;
+  currentGpa: number;
+  messages: BotMessage[];
+  onAppendMessage: (msg: BotMessage) => void;
+  onOpenMiniApp: () => void;
+  onOpenAuthModal: (purpose: 'login' | 'link') => void;
+  telegramChatId: string;
+  onChangeTelegramChatId: (chatId: string) => void;
+}
+
+const DEFAULT_PROFILE_STATE: BotProfileState = {
+  name: 'Qadam — Talaba Yordamchisi',
+  username: '@QadamTalabaBot',
+  shortDescription:
+    'Talabalar uchun dars jadvali, uyga vazifa va imtihon eslatmalari, baholar nazorati va peshqadamlar boti.',
+  description: [
+    'Qadam boti talabalik hayotingizni tartibli boshqarishga yordam beradi:',
+    '',
+    '• Haftalik dars jadvali va auditoriya vaqtlari',
+    '• Uyga vazifalar va imtihon kunlari bo‘yicha Telegram eslatmalari',
+    '• Baholar va semestr GPA statistikasi',
+    '• XP yig‘ish va peshqadamlar jadvalida bellashuv',
+    '• Kiruvchi xabar, havola, QR kod va fayllar xavfsizligi',
+    '• iOS 18 Liquid Glass uslubidagi Qadam Mini App',
+    '',
+    'Boshlash uchun /start tugmasini bosing.',
+  ].join('\n'),
+  avatarPath: BOT_AVATAR_IMAGE,
+  descriptionPicPath: BOT_DESCRIPTION_BANNER_IMAGE,
+};
+
+function getButtonColorClass(color?: ButtonColorVariant): string {
+  switch (color) {
+    case 'emerald':
+      return 'liquid-btn-emerald';
+    case 'violet':
+      return 'liquid-btn-violet';
+    case 'amber':
+      return 'liquid-btn-amber';
+    case 'rose':
+      return 'liquid-btn-rose';
+    case 'cyan':
+      return 'liquid-btn-cyan';
+    case 'azure':
+    default:
+      return 'liquid-glass-azure text-white';
+  }
+}
+
+async function computeSha256Hex(buffer: ArrayBuffer): Promise<string> {
+  if (typeof crypto === 'undefined' || !crypto.subtle) return '';
+  const digest = await crypto.subtle.digest('SHA-256', buffer);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+async function decodeQrFromImageFile(file: File): Promise<string | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        const maxSide = 960;
+        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          URL.revokeObjectURL(url);
+          resolve(null);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const code = jsQR(imageData.data, imageData.width, imageData.height);
+        URL.revokeObjectURL(url);
+        resolve(code?.data || null);
+      } catch {
+        URL.revokeObjectURL(url);
+        resolve(null);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      resolve(null);
+    };
+    img.src = url;
+  });
+}
+
+const SecurityVerdictCard: React.FC<{ report: SecurityScanReport }> = ({ report }) => {
+  const isDanger = report.verdict === 'dangerous';
+  const isSuspicious = report.verdict === 'suspicious';
+  const borderClass = isDanger
+    ? 'border-rose-400/60 bg-rose-500/10 text-rose-900 dark:text-rose-100'
+    : isSuspicious
+    ? 'border-amber-400/60 bg-amber-500/10 text-amber-900 dark:text-amber-100'
+    : 'border-emerald-400/60 bg-emerald-500/10 text-emerald-900 dark:text-emerald-100';
+
+  return (
+    <div className={`rounded-2xl border p-3.5 space-y-2 text-xs ${borderClass}`}>
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 font-semibold">
+          {isDanger ? (
+            <ShieldAlert className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+          ) : isSuspicious ? (
+            <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+          ) : (
+            <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+          )}
+          <span>{report.title}</span>
+        </div>
+        <span className="font-mono tabular-nums font-semibold shrink-0">
+          {isDanger ? 'XAVFLI' : isSuspicious ? 'SHUBHALI' : 'XAVFSIZ'} · {report.score}/100
+        </span>
+      </div>
+      <p className="opacity-90 leading-relaxed">{report.summary}</p>
+      {report.extractedTarget && (
+        <p className="font-mono text-[11px] break-all opacity-80">
+          Manzil: {report.extractedTarget}
+        </p>
+      )}
+      {report.detectedType && (
+        <p className="font-mono text-[11px] opacity-80">
+          Format: {report.detectedType}
+          {report.sha256 ? ` · SHA-256: ${report.sha256.slice(0, 16)}...` : ''}
+        </p>
+      )}
+      <ul className="space-y-1 opacity-90">
+        {report.reasons.map((r, i) => (
+          <li key={i}>• {r}</li>
+        ))}
+      </ul>
+    </div>
+  );
+};
+
+const StickerVisual: React.FC<{ src: string; alt: string }> = ({ src, alt }) => {
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return (
+      <div className="w-32 h-32 rounded-3xl liquid-glass flex flex-col items-center justify-center gap-2 text-blue-600 dark:text-blue-400">
+        <Sparkles className="w-8 h-8" />
+        <span className="text-xs font-medium">Premium Stiker</span>
+      </div>
+    );
+  }
+  return (
+    <motion.div
+      initial={{ scale: 0.85, opacity: 0 }}
+      animate={{ scale: 1, opacity: 1 }}
+      transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+      className="w-36 h-36 rounded-3xl overflow-hidden liquid-glass p-1.5 shadow-lg"
+    >
+      <img
+        src={src}
+        alt={alt}
+        referrerPolicy="no-referrer"
+        onError={() => setFailed(true)}
+        className="w-full h-full object-cover rounded-2xl"
+      />
+    </motion.div>
+  );
+};
+
+export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
+  studentName,
+  studentGroup,
+  telegramSession,
+  schedules,
+  homeworks,
+  exams,
+  grades,
+  leaderboard,
+  currentXp,
+  currentGpa,
+  messages,
+  onAppendMessage,
+  onOpenMiniApp,
+  onOpenAuthModal,
+  telegramChatId,
+  onChangeTelegramChatId,
+}) => {
+  const [botView, setBotView] = useState<'chat' | 'security' | 'intro' | 'profile'>('chat');
+  const [commandInput, setCommandInput] = useState('');
+  const [botStatus, setBotStatus] = useState<{
+    liveConnected: boolean;
+    botUsername: string | null;
+    hasDefaultChatId: boolean;
+    appUrl?: string;
+    isPrivateDevUrl?: boolean;
+  }>({ liveConnected: false, botUsername: null, hasDefaultChatId: false });
+
+  const [profile, setProfile] = useState<BotProfileState>(DEFAULT_PROFILE_STATE);
+  const [editName, setEditName] = useState(DEFAULT_PROFILE_STATE.name);
+  const [editBio, setEditBio] = useState(DEFAULT_PROFILE_STATE.shortDescription);
+  const [editDescription, setEditDescription] = useState(DEFAULT_PROFILE_STATE.description);
+  const [editMiniAppUrl, setEditMiniAppUrl] = useState('');
+  const [syncingProfile, setSyncingProfile] = useState(false);
+  const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  const [copiedField, setCopiedField] = useState<string | null>(null);
+  const [avatarError, setAvatarError] = useState(false);
+  const [bannerError, setBannerError] = useState(false);
+  const [loading, setLoading] = useState(false);
+
+  // Security & Incoming Sender Guard state
+  const [linkInput, setLinkInput] = useState('');
+  const [latestReport, setLatestReport] = useState<SecurityScanReport | null>(null);
+  const [scanning, setScanning] = useState(false);
+
+  const [senderName, setSenderName] = useState('Dilshod Tursunov');
+  const [senderId, setSenderId] = useState('594820114');
+  const [senderUsername, setSenderUsername] = useState('@dilshod_t');
+  const [senderPhone, setSenderPhone] = useState('+998 90 555 12 34');
+  const [senderContentType, setSenderContentType] = useState<IncomingSenderInfo['contentType']>('matn');
+  const [senderText, setSenderText] = useState('Salom! Mana bu havolaga kiring: http://teleram-bonus.xyz/gift');
+
+  const qrInputRef = useRef<HTMLInputElement | null>(null);
+  const fileScanInputRef = useRef<HTMLInputElement | null>(null);
+  const feedEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    fetch('/api/bot/status')
+      .then((r) => r.json())
+      .then((d) => {
+        setBotStatus(d);
+        if (d?.appUrl) setEditMiniAppUrl(d.appUrl);
+      })
+      .catch(() => null);
+
+    fetch('/api/bot/profile')
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.profile) {
+          setProfile(d.profile);
+          setEditName(d.profile.name);
+          setEditBio(d.profile.shortDescription);
+          setEditDescription(d.profile.description);
+        }
+      })
+      .catch(() => null);
+  }, []);
+
+  useEffect(() => {
+    if (botView === 'chat') {
+      feedEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [messages.length, botView]);
+
+  const nowTime = () =>
+    new Date().toLocaleTimeString('uz-UZ', { hour: '2-digit', minute: '2-digit' });
+
+  const triggerCommand = async (rawCmd: string) => {
+    const cmd = rawCmd.trim();
+    if (!cmd) return;
+    setBotView('chat');
+
+    onAppendMessage({
+      id: `u_${Date.now()}`,
+      sender: 'user',
+      text: cmd,
+      timestamp: nowTime(),
+    });
+
+    if (cmd.startsWith('/start')) {
+      setLoading(true);
+      try {
+        const res = await fetch('/api/bot/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            studentName,
+            chatId: telegramChatId.trim() || undefined,
+          }),
+        });
+        const data = await res.json();
+        if (data?.post) {
+          onAppendMessage({
+            id: data.post.id,
+            sender: 'bot',
+            command: '/start',
+            title: data.post.title,
+            text: data.post.text,
+            stickerPath: data.post.stickerPath || STICKER_WELCOME_IMAGE,
+            buttons: data.post.buttons,
+            sentLive: data.post.sentLive,
+            timestamp: nowTime(),
+          });
+        }
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
+    // If user typed a URL directly in chat, auto-scan it!
+    if (/https?:\/\/|www\./i.test(cmd)) {
+      await runLinkScan(cmd);
+      return;
+    }
+
+    handleMenuCallback(
+      cmd.includes('jadval')
+        ? 'menu_schedule'
+        : cmd.includes('vazifa')
+        ? 'menu_homeworks'
+        : cmd.includes('imtihon')
+        ? 'menu_exams'
+        : cmd.includes('baho')
+        ? 'menu_grades'
+        : cmd.includes('reyting')
+        ? 'menu_leaderboard'
+        : cmd.includes('xavfsiz')
+        ? 'menu_security'
+        : cmd.includes('nimaga')
+        ? 'menu_why_link'
+        : cmd.includes('profil')
+        ? 'menu_profile_link'
+        : 'menu_schedule'
+    );
+  };
+
+  const handleMenuCallback = (callbackData: string) => {
+    if (callbackData === 'menu_security') {
+      setBotView('security');
+      return;
+    }
+    if (callbackData === 'menu_profile_link') {
+      onOpenAuthModal('link');
+      return;
+    }
+    if (callbackData === 'menu_why_link') {
+      setBotView('chat');
+      onAppendMessage({
+        id: `why_link_${Date.now()}`,
+        sender: 'bot',
+        command: '/nimaga_ulash',
+        title: 'Profil Ulash Nimaga Kerak?',
+        text: [
+          'Telegram profilingizni ulash sizga quyidagi avtomatik imkoniyatlarni beradi:',
+          '',
+          '1. Avtomatik Xavfsizlik Nazorati — sizga kimdandir xabar, rasm, video, fayl yoki QR kod kelsa, o‘zingiz tekshirib o‘tirmasdan bot avtomatik ko‘radi va xavf darajasini tahlil qiladi.',
+          '2. Yuboruvchi Shaxsini Aniqlash — kelgan xabar egasining ismi, Telegram ID raqami, @username’i va telefon raqami (ochiq bo‘lsa) botga darhol chiqariladi.',
+          '3. Zararli Link va Fayl Himoyasi — fishing havolalar, soxta domenlar, QR kodlar va .apk/.exe niqoblangan fayllar darhol ushlanadi.',
+          '4. Tayyor API sozlamasi — barcha API kalitlar bot egasi tomonidan bir marta ulangan; siz faqat telefon raqam, Telegram kod va agar yoqilgan bo‘lsa 2-bosqichli parolni kiritasiz.',
+        ].join('\n'),
+        stickerPath: STICKER_SHIELD_IMAGE,
+        buttons: [
+          [
+            { text: '🔗 Hoziroq profilni ulash', callbackData: 'menu_profile_link', color: 'emerald' },
+            { text: '🛡️ Xavfsizlik paneli', callbackData: 'menu_security', color: 'rose' },
+          ],
+        ],
+        timestamp: nowTime(),
+      });
+      return;
+    }
+
+    if (callbackData === 'menu_schedule') {
+      const preview = schedules
+        .slice(0, 4)
+        .map((s) => `• ${s.dayOfWeek} ${s.startTime} — ${s.subject} (${s.room})`)
+        .join('\n');
+      onAppendMessage({
+        id: `b_${Date.now()}`,
+        sender: 'bot',
+        title: `Dars Jadvali · ${studentGroup}`,
+        text: preview || 'Hozircha darslar kiritilmagan.',
+        stickerPath: STICKER_SCHEDULE_IMAGE,
+        buttons: [
+          [
+            { text: 'Uyga vazifalar', callbackData: 'menu_homeworks', color: 'emerald' },
+            { text: 'Imtihonlar', callbackData: 'menu_exams', color: 'amber' },
+          ],
+          [{ text: 'Qadam Bot Appni ochish', webAppUrl: '/?mode=miniapp', color: 'azure' }],
+        ],
+        timestamp: nowTime(),
+      });
+      return;
+    }
+
+    if (callbackData === 'menu_homeworks') {
+      const pending = homeworks.filter((h) => h.status === 'pending');
+      const lines = pending
+        .slice(0, 4)
+        .map((h) => `• ${h.subject}: ${h.title} (muddat: ${h.dueDate})`)
+        .join('\n');
+      onAppendMessage({
+        id: `b_${Date.now()}`,
+        sender: 'bot',
+        title: `Faol Uyga Vazifalar (${pending.length} ta)`,
+        text: lines || 'Barcha uyga vazifalar bajarilgan! Ajoyib natija.',
+        stickerPath: STICKER_HOMEWORK_IMAGE,
+        buttons: [
+          [
+            { text: 'Dars jadvali', callbackData: 'menu_schedule', color: 'azure' },
+            { text: 'Peshqadamlar', callbackData: 'menu_leaderboard', color: 'violet' },
+          ],
+          [{ text: 'Qadam Bot Appni ochish', webAppUrl: '/?mode=miniapp', color: 'cyan' }],
+        ],
+        timestamp: nowTime(),
+      });
+      return;
+    }
+
+    if (callbackData === 'menu_exams') {
+      const lines = exams
+        .slice(0, 4)
+        .map((e) => `• ${e.subject} — ${e.examDate} ${e.examTime} (${e.room}, ${e.format})`)
+        .join('\n');
+      onAppendMessage({
+        id: `b_${Date.now()}`,
+        sender: 'bot',
+        title: 'Yaqinlashayotgan Imtihonlar',
+        text: lines || 'Imtihon kunlari kiritilmagan.',
+        stickerPath: STICKER_TROPHY_IMAGE,
+        buttons: [
+          [
+            { text: 'Baholarim', callbackData: 'menu_grades', color: 'cyan' },
+            { text: 'Uyga vazifalar', callbackData: 'menu_homeworks', color: 'emerald' },
+          ],
+          [{ text: 'Qadam Bot Appni ochish', webAppUrl: '/?mode=miniapp', color: 'azure' }],
+        ],
+        timestamp: nowTime(),
+      });
+      return;
+    }
+
+    if (callbackData === 'menu_grades') {
+      const lines = grades
+        .slice(0, 4)
+        .map((g) => `• ${g.subject}: ${g.score}/${g.maxScore} (${g.assessmentType})`)
+        .join('\n');
+      onAppendMessage({
+        id: `b_${Date.now()}`,
+        sender: 'bot',
+        title: `Baholar va GPA (${currentGpa.toFixed(2)})`,
+        text: lines || 'Baholar hali kiritilmagan.',
+        stickerPath: STICKER_DIPLOMA_IMAGE,
+        buttons: [
+          [
+            { text: 'Peshqadamlar', callbackData: 'menu_leaderboard', color: 'violet' },
+            { text: 'Dars jadvali', callbackData: 'menu_schedule', color: 'azure' },
+          ],
+          [{ text: 'Qadam Bot Appni ochish', webAppUrl: '/?mode=miniapp', color: 'emerald' }],
+        ],
+        timestamp: nowTime(),
+      });
+      return;
+    }
+
+    const top3 = [...leaderboard]
+      .sort((a, b) => b.xp - a.xp)
+      .slice(0, 3)
+      .map((item, i) => `${i + 1}. ${item.displayName} (${item.groupName}) — ${item.xp} XP`)
+      .join('\n');
+
+    onAppendMessage({
+      id: `b_${Date.now()}`,
+      sender: 'bot',
+      title: 'Peshqadamlar Jadvali',
+      text: `${top3}\n\nSizning natijangiz: ${currentXp} XP · GPA ${currentGpa.toFixed(2)}`,
+      stickerPath: STICKER_TROPHY_IMAGE,
+      buttons: [
+        [
+          { text: 'Xavfsizlik / QR / Link', callbackData: 'menu_security', color: 'rose' },
+          { text: 'Profilni ulash', callbackData: 'menu_profile_link', color: 'emerald' },
+        ],
+        [{ text: 'Qadam Bot Appni ochish', webAppUrl: '/?mode=miniapp', color: 'azure' }],
+      ],
+      timestamp: nowTime(),
+    });
+  };
+
+  const runLinkScan = async (urlToScan: string) => {
+    if (!urlToScan.trim()) return;
+    setScanning(true);
+    try {
+      const res = await fetch('/api/security/scan-link', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: urlToScan }),
+      });
+      const data = await res.json();
+      if (data?.report) {
+        setLatestReport(data.report);
+        onAppendMessage({
+          id: `sec_link_${Date.now()}`,
+          sender: 'bot',
+          command: '/scan_link',
+          title: 'Havola Xavfsizligi Tekshiruvi',
+          text: `Tekshirilgan manzil: ${urlToScan}`,
+          securityReport: data.report,
+          timestamp: nowTime(),
+        });
+      }
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const runQrPayloadScan = async (payload: string, sourceLabel = 'QR kod') => {
+    setScanning(true);
+    try {
+      const res = await fetch('/api/security/scan-qr', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ payload }),
+      });
+      const data = await res.json();
+      if (data?.report) {
+        setLatestReport(data.report);
+        onAppendMessage({
+          id: `sec_qr_${Date.now()}`,
+          sender: 'bot',
+          command: '/scan_qr',
+          title: `${sourceLabel} O‘qildi va Tekshirildi`,
+          text: `QR ichidagi matn: ${payload}`,
+          securityReport: data.report,
+          timestamp: nowTime(),
+        });
+      }
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const handleQrFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setScanning(true);
+    try {
+      const decoded = await decodeQrFromImageFile(file);
+      if (!decoded) {
+        setLatestReport({
+          kind: 'qr',
+          verdict: 'suspicious',
+          score: 30,
+          title: 'Rasmda QR kod aniqlanmadi',
+          summary: 'Rasm aniq emas yoki unda QR kod mavjud emas. Oddiy rasm sifatida fayl tekshiruvidan foydalaning.',
+          reasons: ['QR matritsasi topilmadi'],
+        });
+        return;
+      }
+      await runQrPayloadScan(decoded, `QR (${file.name})`);
+    } finally {
+      setScanning(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleFileSecurityUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setScanning(true);
+    try {
+      const sliceBuf = await file.slice(0, 32).arrayBuffer();
+      const headerHex = Array.from(new Uint8Array(sliceBuf))
+        .map((b) => b.toString(16).padStart(2, '0').toUpperCase())
+        .join('');
+      const fullBuf = file.size <= 10 * 1024 * 1024 ? await file.arrayBuffer() : sliceBuf;
+      const sha256 = await computeSha256Hex(fullBuf);
+
+      const res = await fetch('/api/security/scan-file', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fileName: file.name,
+          mimeType: file.type || 'application/octet-stream',
+          sizeBytes: file.size,
+          headerHex,
+          sha256,
+        }),
+      });
+      const data = await res.json();
+
+      // If it's an image, also check if it carries a hidden QR code!
+      let qrFound: string | null = null;
+      if (file.type.startsWith('image/')) {
+        qrFound = await decodeQrFromImageFile(file);
+      }
+
+      if (data?.report) {
+        setLatestReport(data.report);
+        onAppendMessage({
+          id: `sec_file_${Date.now()}`,
+          sender: 'bot',
+          command: '/scan_file',
+          title: 'Fayl / Rasm Xavfsizlik Tekshiruvi',
+          text: `${file.name} (${Math.max(1, Math.round(file.size / 1024))} KB) tekshirildi.${
+            qrFound ? `\nRasmda QR kod topildi: ${qrFound}` : ''
+          }`,
+          securityReport: data.report,
+          timestamp: nowTime(),
+        });
+      }
+
+      if (qrFound) {
+        await runQrPayloadScan(qrFound, `Rasm ichidagi QR (${file.name})`);
+      }
+    } finally {
+      setScanning(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleSimulateIncomingGuard = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setScanning(true);
+    try {
+      const fileHint =
+        senderContentType === 'rasm'
+          ? 'screenshot.jpg'
+          : senderContentType === 'video'
+          ? 'lecture_clip.mp4'
+          : senderContentType === 'fayl'
+          ? 'jadval_update.apk'
+          : undefined;
+      const headerHexHint =
+        senderContentType === 'fayl' ? '504B0304' : senderContentType === 'rasm' ? 'FFD8FF' : '';
+
+      const res = await fetch('/api/bot/incoming-guard', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fullName: senderName,
+          telegramId: senderId,
+          username: senderUsername,
+          phone: senderPhone,
+          contentType: senderContentType,
+          previewText: senderText,
+          fileName: fileHint,
+          headerHex: headerHexHint,
+          qrPayload: senderContentType === 'qr' ? senderText : undefined,
+          chatId: telegramChatId.trim() || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (data?.post) {
+        if (data.report) setLatestReport(data.report);
+        onAppendMessage({
+          id: data.post.id,
+          sender: 'bot',
+          command: '/security_guard',
+          title: data.post.title,
+          text: data.post.text,
+          stickerPath: data.post.stickerPath,
+          buttons: data.post.buttons,
+          securityReport: data.report || undefined,
+          senderGuard: data.senderGuard,
+          sentLive: data.post.sentLive,
+          timestamp: nowTime(),
+        });
+        setBotView('chat');
+      }
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const handleSyncProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSyncingProfile(true);
+    setSyncMessage(null);
+    try {
+      const res = await fetch('/api/bot/sync-profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: editName,
+          shortDescription: editBio,
+          description: editDescription,
+          miniAppUrl: editMiniAppUrl.trim() || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (data?.status) {
+        setBotStatus(data.status);
+        if (data.status.appUrl) setEditMiniAppUrl(data.status.appUrl);
+      }
+      if (data?.profile) {
+        setProfile(data.profile);
+        setSyncMessage(
+          data.syncedLive
+            ? 'Bot nomi, Bio, Description va Mini App havolasi jonli Telegramga yuborildi.'
+            : 'Bot profili va Mini App havolasi saqlandi (jonli Telegram uchun TELEGRAM_BOT_TOKEN kiriting).'
+        );
+      }
+    } finally {
+      setSyncingProfile(false);
+    }
+  };
+
+  const copyValue = async (key: string, val: string) => {
+    await navigator.clipboard.writeText(val);
+    setCopiedField(key);
+    setTimeout(() => setCopiedField(null), 1600);
+  };
+
+  const downloadImage = (src: string, filename: string) => {
+    const a = document.createElement('a');
+    a.href = src;
+    a.download = filename;
+    a.click();
+  };
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      {/* Main Telegram Bot Window */}
+      <div className="lg:col-span-8 liquid-glass rounded-3xl overflow-hidden flex flex-col h-[700px]">
+        {/* Bot Header with Bot Pic + Mode Switcher */}
+        <div className="px-4 sm:px-5 py-3 border-b border-slate-200/60 dark:border-white/10 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-11 h-11 rounded-full overflow-hidden liquid-glass-azure flex items-center justify-center text-white shrink-0 border border-white/60 dark:border-white/15">
+              {!avatarError ? (
+                <img
+                  src={profile.avatarPath || BOT_AVATAR_IMAGE}
+                  alt="Qadam Bot profil rasmi"
+                  referrerPolicy="no-referrer"
+                  onError={() => setAvatarError(true)}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <Bot className="w-5 h-5" />
+              )}
+            </div>
+            <div className="min-w-0">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                {profile.name}
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                {botStatus.botUsername ? `@${botStatus.botUsername}` : profile.username} ·{' '}
+                {botStatus.liveConnected ? 'Jonli Telegram ulangan' : 'Bot & Xavfsizlik muhiti'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1 p-1 liquid-glass-subtle rounded-2xl overflow-x-auto">
+            {(
+              [
+                ['chat', 'Chat', 'azure'],
+                ['security', 'Xavfsizlik', 'rose'],
+                ['intro', 'Kirish', 'violet'],
+                ['profile', 'Profil & Bio', 'emerald'],
+              ] as const
+            ).map(([key, label, color]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setBotView(key)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 min-h-[36px] cursor-pointer liquid-transition ${
+                  botView === key
+                    ? getButtonColorClass(color)
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* VIEW 1: Chat Stream (/start, Stickers, Sender Guard & Colorful Inline Menu) */}
+        {botView === 'chat' && (
+          <>
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+              {messages.map((msg) => (
+                <div
+                  key={msg.id}
+                  className={`flex flex-col ${
+                    msg.sender === 'user' ? 'items-end' : 'items-start'
+                  } space-y-2`}
+                >
+                  {msg.sender === 'bot' && msg.stickerPath && (
+                    <StickerVisual
+                      src={msg.stickerPath}
+                      alt="Qadam Telegram Premium Stikeri"
+                    />
+                  )}
+
+                  <div
+                    className={`max-w-[90%] sm:max-w-[80%] rounded-3xl px-4 py-3 text-sm space-y-2.5 ${
+                      msg.sender === 'user'
+                        ? 'liquid-glass-azure text-white'
+                        : 'liquid-glass-subtle text-slate-800 dark:text-slate-100'
+                    }`}
+                  >
+                    {msg.title && (
+                      <div className="font-semibold text-slate-900 dark:text-white flex items-center justify-between gap-2">
+                        <span>{msg.title}</span>
+                        {msg.sentLive && (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            Telegramga yuborildi
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    <p className="whitespace-pre-line leading-relaxed text-[13px] sm:text-sm">
+                      {msg.text}
+                    </p>
+                    {msg.securityReport && <SecurityVerdictCard report={msg.securityReport} />}
+                    <div
+                      className={`text-[11px] font-mono tabular-nums text-right ${
+                        msg.sender === 'user'
+                          ? 'text-blue-100'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      {msg.timestamp}
+                    </div>
+                  </div>
+
+                  {msg.sender === 'bot' && msg.buttons && msg.buttons.length > 0 && (
+                    <div className="w-full max-w-[90%] sm:max-w-[80%] space-y-1.5">
+                      {msg.buttons.map((row, rIdx) => (
+                        <div key={rIdx} className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                          {row.map((btn, bIdx) => (
+                            <button
+                              key={bIdx}
+                              type="button"
+                              onClick={() =>
+                                btn.webAppUrl
+                                  ? onOpenMiniApp()
+                                  : handleMenuCallback(btn.callbackData || 'menu_schedule')
+                              }
+                              className={`liquid-transition min-h-[42px] px-3.5 py-2 rounded-2xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${getButtonColorClass(
+                                btn.color || (btn.webAppUrl ? 'azure' : 'cyan')
+                              )} ${row.length === 1 ? 'sm:col-span-2' : ''}`}
+                            >
+                              {btn.webAppUrl && <Sparkles className="w-3.5 h-3.5" />}
+                              <span className="truncate">{btn.text}</span>
+                            </button>
+                          ))}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+              <div ref={feedEndRef} />
+            </div>
+
+            <div className="p-3 sm:p-4 border-t border-slate-200/60 dark:border-white/10 space-y-2.5">
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                {(
+                  [
+                    ['/start', 'azure'],
+                    ['/jadval', 'cyan'],
+                    ['/vazifalar', 'emerald'],
+                    ['/imtihonlar', 'amber'],
+                    ['/reyting', 'violet'],
+                    ['/xavfsizlik', 'rose'],
+                    ['/nimaga_ulash', 'violet'],
+                  ] as const
+                ).map(([cmd, color]) => (
+                  <button
+                    key={cmd}
+                    type="button"
+                    onClick={() => void triggerCommand(cmd)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-mono font-semibold whitespace-nowrap shrink-0 min-h-[36px] cursor-pointer liquid-transition ${getButtonColorClass(
+                      color
+                    )}`}
+                  >
+                    {cmd}
+                  </button>
+                ))}
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const val = commandInput;
+                  setCommandInput('');
+                  void triggerCommand(val);
+                }}
+                className="flex items-center gap-2"
+              >
+                <input
+                  type="text"
+                  value={commandInput}
+                  onChange={(e) => setCommandInput(e.target.value)}
+                  placeholder="/start, buyruq yoki tekshirish uchun link yozing..."
+                  className="flex-1 px-4 py-2.5 rounded-2xl liquid-glass-subtle text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 min-h-[44px]"
+                />
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="liquid-glass-azure min-h-[44px] px-4 rounded-2xl text-white inline-flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Send className="w-4 h-4" />
+                  Yuborish
+                </button>
+              </form>
+            </div>
+          </>
+        )}
+
+        {/* VIEW 2: Security Suite (Sender Guard, Link Scanner, QR Reader, File/Image Inspector) */}
+        {botView === 'security' && (
+          <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5">
+            {latestReport && <SecurityVerdictCard report={latestReport} />}
+
+            {/* 1. Link Scanner */}
+            <div className="liquid-glass-subtle rounded-2xl p-4 space-y-3">
+              <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
+                <Link2 className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                Havola (Link) Xavfsizligini Tekshirish
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="text"
+                  value={linkInput}
+                  onChange={(e) => setLinkInput(e.target.value)}
+                  placeholder="https://... yoki shubhali link kiriting"
+                  className="flex-1 min-w-[200px] px-3.5 py-2.5 rounded-2xl liquid-glass text-sm font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                <button
+                  type="button"
+                  disabled={scanning}
+                  onClick={() => void runLinkScan(linkInput)}
+                  className="liquid-btn-rose px-4 py-2.5 rounded-2xl text-xs font-semibold min-h-[42px] cursor-pointer"
+                >
+                  Tekshirish
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const sample = 'https://hemis.uz/student/login';
+                    setLinkInput(sample);
+                    void runLinkScan(sample);
+                  }}
+                  className="liquid-btn-emerald px-3 py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer"
+                >
+                  Xavfsiz link sinash
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const sample = 'http://teleram-bonus.xyz/premium-free.apk';
+                    setLinkInput(sample);
+                    void runLinkScan(sample);
+                  }}
+                  className="liquid-btn-amber px-3 py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer"
+                >
+                  Xavfli fishing link sinash
+                </button>
+              </div>
+            </div>
+
+            {/* 2. QR Code Reader + File/Image Inspector */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="liquid-glass-subtle rounded-2xl p-4 space-y-3">
+                <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
+                  <QrCode className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                  QR Kod O‘quvchi va Tekshiruv
+                </div>
+                <p className="text-xs text-slate-600 dark:text-slate-300">
+                  QR kod rasmini yuklang — bot uni o‘qib, ichidagi havola xavfli yoki xavfsiz ekanini aytadi.
+                </p>
+                <input
+                  ref={qrInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => void handleQrFileUpload(e)}
+                  className="hidden"
+                />
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={scanning}
+                    onClick={() => qrInputRef.current?.click()}
+                    className="liquid-btn-violet inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl text-xs font-semibold min-h-[40px] cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    QR Rasm yuklash
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void runQrPayloadScan('http://payme-bonus.tk/claim', 'Namuna QR')}
+                    className="liquid-btn-amber px-3 py-2 rounded-2xl text-xs font-semibold min-h-[40px] cursor-pointer"
+                  >
+                    QR namuna sinash
+                  </button>
+                </div>
+              </div>
+
+              <div className="liquid-glass-subtle rounded-2xl p-4 space-y-3">
+                <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
+                  <FileSearch className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
+                  Fayl va Rasm Tekshiruvi
+                </div>
+                <p className="text-xs text-slate-600 dark:text-slate-300">
+                  Faylning haqiqiy bayt imzosi, SHA-256 xeshi va yashirin kengaytmasini tekshiradi.
+                </p>
+                <input
+                  ref={fileScanInputRef}
+                  type="file"
+                  onChange={(e) => void handleFileSecurityUpload(e)}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={scanning}
+                  onClick={() => fileScanInputRef.current?.click()}
+                  className="liquid-btn-cyan inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl text-xs font-semibold min-h-[40px] cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  Fayl yoki Rasm tekshirish
+                </button>
+              </div>
+            </div>
+
+            {/* 3. Incoming Message Sender Identity Monitor */}
+            <form
+              onSubmit={(e) => void handleSimulateIncomingGuard(e)}
+              className="liquid-glass-subtle rounded-2xl p-4 space-y-3"
+            >
+              <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
+                <UserCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                {telegramSession?.userbotConnected
+                  ? 'Avtomatik Kiruvchi Xabar Nazorati Faol'
+                  : 'Kiruvchi Xabar Nazorati (Profil ulanganda avtomatik ishlaydi)'}
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-300">
+                {telegramSession?.userbotConnected
+                  ? 'Sizning Telegram akkauntingiz ulangan: kimdandir xabar, rasm, video, fayl yoki QR kod kelsa, o‘zingiz tekshirmasdan turib bot avtomatik ravishda Chat bo‘limiga va Telegramingizga ogohlantirish yuboradi.'
+                  : 'Profilingizni telefon raqam + Telegram kodi (+ 2FA) bilan ulang — shunda sizga kelgan har qanday xabarni bot avtomatik kuzatadi. Shuningdek, quyida qo‘lda sinovdan o‘tkazish ham mumkin.'}
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <input
+                  type="text"
+                  value={senderName}
+                  onChange={(e) => setSenderName(e.target.value)}
+                  placeholder="Yuboruvchi ismi"
+                  className="px-3 py-2 rounded-xl liquid-glass text-xs text-slate-900 dark:text-white"
+                />
+                <input
+                  type="text"
+                  value={senderId}
+                  onChange={(e) => setSenderId(e.target.value)}
+                  placeholder="Telegram ID"
+                  className="px-3 py-2 rounded-xl liquid-glass text-xs font-mono text-slate-900 dark:text-white"
+                />
+                <input
+                  type="text"
+                  value={senderUsername}
+                  onChange={(e) => setSenderUsername(e.target.value)}
+                  placeholder="@username"
+                  className="px-3 py-2 rounded-xl liquid-glass text-xs font-mono text-slate-900 dark:text-white"
+                />
+                <input
+                  type="text"
+                  value={senderPhone}
+                  onChange={(e) => setSenderPhone(e.target.value)}
+                  placeholder="Telefon raqami"
+                  className="px-3 py-2 rounded-xl liquid-glass text-xs font-mono text-slate-900 dark:text-white"
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <select
+                  value={senderContentType}
+                  onChange={(e) =>
+                    setSenderContentType(e.target.value as IncomingSenderInfo['contentType'])
+                  }
+                  className="px-3 py-2 rounded-xl liquid-glass text-xs text-slate-900 dark:text-white"
+                >
+                  <option value="matn" className="bg-white dark:bg-slate-900">Matnli xabar</option>
+                  <option value="rasm" className="bg-white dark:bg-slate-900">Rasm</option>
+                  <option value="video" className="bg-white dark:bg-slate-900">Video</option>
+                  <option value="fayl" className="bg-white dark:bg-slate-900">Fayl (.apk)</option>
+                  <option value="qr" className="bg-white dark:bg-slate-900">QR kod</option>
+                </select>
+                <input
+                  type="text"
+                  value={senderText}
+                  onChange={(e) => setSenderText(e.target.value)}
+                  placeholder="Xabar matni yoki havola"
+                  className="sm:col-span-2 px-3 py-2 rounded-xl liquid-glass text-xs text-slate-900 dark:text-white"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={scanning}
+                className="liquid-btn-emerald px-4 py-2.5 rounded-2xl text-xs font-semibold min-h-[42px] cursor-pointer"
+              >
+                Kelgan xabarni botda ko‘rsatish va tekshirish
+              </button>
+            </form>
+          </div>
+        )}
+
+        {/* VIEW 3: Telegram Pre-Start Intro Screen (Description Pic + Bot Description) */}
+        {botView === 'intro' && (
+          <div className="flex-1 overflow-y-auto p-5 sm:p-8 flex flex-col items-center justify-center">
+            <div className="w-full max-w-md liquid-glass-subtle rounded-3xl overflow-hidden shadow-xl">
+              <div className="aspect-video w-full bg-sky-100 dark:bg-slate-800 overflow-hidden">
+                {!bannerError ? (
+                  <img
+                    src={profile.descriptionPicPath || BOT_DESCRIPTION_BANNER_IMAGE}
+                    alt="Telegram Bot Description Picture banner"
+                    referrerPolicy="no-referrer"
+                    onError={() => setBannerError(true)}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <div className="w-full h-full bg-gradient-to-br from-sky-200 to-blue-400" />
+                )}
+              </div>
+              <div className="p-5 space-y-3">
+                <h4 className="text-sm font-semibold text-slate-900 dark:text-white">
+                  Bu bot nima qila oladi?
+                </h4>
+                <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 whitespace-pre-line leading-relaxed">
+                  {profile.description}
+                </p>
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    onClick={() => void triggerCommand('/start')}
+                    className="liquid-glass-azure w-full py-3 rounded-2xl text-xs font-semibold text-white uppercase tracking-wide min-h-[44px] cursor-pointer"
+                  >
+                    Boshlash (/start)
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* VIEW 4: Full Bot Profile Editor (Bot Name, Bio, Description, Bot Pic, Description Pic) */}
+        {botView === 'profile' && (
+          <form onSubmit={(e) => void handleSyncProfile(e)} className="flex-1 overflow-y-auto p-5 space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="liquid-glass-subtle rounded-2xl p-3.5 flex items-center gap-3.5">
+                <img
+                  src={profile.avatarPath || BOT_AVATAR_IMAGE}
+                  alt="Bot Pic"
+                  referrerPolicy="no-referrer"
+                  className="w-16 h-16 rounded-2xl object-cover shrink-0 border border-white/60"
+                />
+                <div className="min-w-0 space-y-1.5">
+                  <div className="text-xs font-semibold text-slate-900 dark:text-white">
+                    Bot Pic (Avatar 1:1)
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    @BotFather → /setuserpic
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => downloadImage(profile.avatarPath || BOT_AVATAR_IMAGE, 'qadam-bot-pic.jpg')}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Yuklab olish
+                  </button>
+                </div>
+              </div>
+
+              <div className="liquid-glass-subtle rounded-2xl p-3.5 flex items-center gap-3.5">
+                <img
+                  src={profile.descriptionPicPath || BOT_DESCRIPTION_BANNER_IMAGE}
+                  alt="Bot Description Picture"
+                  referrerPolicy="no-referrer"
+                  className="w-24 h-16 rounded-2xl object-cover shrink-0 border border-white/60"
+                />
+                <div className="min-w-0 space-y-1.5">
+                  <div className="text-xs font-semibold text-slate-900 dark:text-white">
+                    Description Pic (16:9)
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    @BotFather → Description Pic
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      downloadImage(
+                        profile.descriptionPicPath || BOT_DESCRIPTION_BANNER_IMAGE,
+                        'qadam-description-pic.jpg'
+                      )
+                    }
+                    className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Yuklab olish
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <label className="block space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Bot Nomi (Name)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void copyValue('name', editName)}
+                  className="inline-flex items-center gap-1 text-[11px] text-blue-600 dark:text-blue-400 cursor-pointer"
+                >
+                  {copiedField === 'name' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                  {copiedField === 'name' ? 'Nusxalandi' : 'Nusxalash'}
+                </button>
+              </div>
+              <input
+                type="text"
+                maxLength={64}
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-2xl liquid-glass-subtle text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </label>
+
+            <label className="block space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Bot Bio / About (Short Description · {editBio.length}/120)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void copyValue('bio', editBio)}
+                  className="inline-flex items-center gap-1 text-[11px] text-blue-600 dark:text-blue-400 cursor-pointer"
+                >
+                  {copiedField === 'bio' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                  {copiedField === 'bio' ? 'Nusxalandi' : 'Nusxalash'}
+                </button>
+              </div>
+              <textarea
+                rows={2}
+                maxLength={120}
+                value={editBio}
+                onChange={(e) => setEditBio(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-2xl liquid-glass-subtle text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </label>
+
+            <label className="block space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Bot Description (“What can this bot do?” · {editDescription.length}/512)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void copyValue('desc', editDescription)}
+                  className="inline-flex items-center gap-1 text-[11px] text-blue-600 dark:text-blue-400 cursor-pointer"
+                >
+                  {copiedField === 'desc' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                  {copiedField === 'desc' ? 'Nusxalandi' : 'Nusxalash'}
+                </button>
+              </div>
+              <textarea
+                rows={4}
+                maxLength={512}
+                value={editDescription}
+                onChange={(e) => setEditDescription(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-2xl liquid-glass-subtle text-xs sm:text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </label>
+
+            <label className="block space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Mini App Havolasi (Public HTTPS URL)
+                </span>
+              </div>
+              <input
+                type="url"
+                value={editMiniAppUrl}
+                onChange={(e) => setEditMiniAppUrl(e.target.value)}
+                placeholder="https://sizning-domeningiz.uz"
+                className="w-full px-3.5 py-2.5 rounded-2xl liquid-glass-subtle text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </label>
+
+            {botStatus.isPrivateDevUrl && (
+              <div className="rounded-2xl border border-amber-400/60 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-100 leading-relaxed">
+                Hozirgi <span className="font-mono">ais-dev-*</span> havolasi faqat shaxsiy test muhitida ishlaydi — Telegram ichidan ochilganda Google kirish oynasi chiqmasligi uchun ilovani <strong>Share / Deploy</strong> qiling yoki ommaviy HTTPS havolani kiriting.
+              </div>
+            )}
+
+            {syncMessage && (
+              <p className="text-xs font-medium text-emerald-700 dark:text-emerald-300">
+                {syncMessage}
+              </p>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="submit"
+                disabled={syncingProfile}
+                className="liquid-btn-emerald inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl text-xs font-semibold min-h-[44px] cursor-pointer"
+              >
+                <RefreshCw className={`w-4 h-4 ${syncingProfile ? 'animate-spin' : ''}`} />
+                {syncingProfile ? 'Saqlanmoqda...' : 'Bio va Description’ni Botga saqlash'}
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+
+      {/* Right 4 Cols: Profile Link Card, Bot Bio, Mini App & Stickers */}
+      <div className="lg:col-span-4 space-y-5">
+        {/* Profilni Ulash Card */}
+        <div className="liquid-glass rounded-3xl p-5 space-y-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-base font-semibold text-slate-900 dark:text-white">
+              Profilni ulash
+            </h3>
+            <span
+              className={`text-xs font-semibold ${
+                telegramSession?.profileLinked
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : 'text-amber-600 dark:text-amber-400'
+              }`}
+            >
+              {telegramSession?.profileLinked ? 'Ulangan' : 'Ulanmagan'}
+            </span>
+          </div>
+
+          {telegramSession ? (
+            <div className="liquid-glass-subtle rounded-2xl p-3.5 space-y-1 text-xs">
+              <p className="font-semibold text-slate-900 dark:text-white">
+                {telegramSession.displayName} ({telegramSession.username})
+              </p>
+              <p className="font-mono text-slate-600 dark:text-slate-300">
+                ID: {telegramSession.telegramId || '—'}
+                {telegramSession.phone ? ` · ${telegramSession.phone}` : ''}
+              </p>
+            </div>
+          ) : (
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              Telegram profilingizni 6 yoki 8 xonali kod bilan ulang — kimdandir kelgan xabar, rasm, video, fayl va QR kodlar himoyalanadi.
+            </p>
+          )}
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => onOpenAuthModal('link')}
+              className="liquid-btn-emerald py-2.5 px-3 rounded-2xl text-xs font-semibold min-h-[42px] cursor-pointer"
+            >
+              {telegramSession?.userbotConnected ? 'Qayta ulash' : 'Profilni ulash'}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleMenuCallback('menu_why_link')}
+              className="liquid-btn-violet py-2.5 px-3 rounded-2xl text-xs font-semibold min-h-[42px] cursor-pointer"
+            >
+              Nimaga kerak?
+            </button>
+          </div>
+        </div>
+
+        {/* Bot Bio + Mini App */}
+        <div className="liquid-glass rounded-3xl p-5 space-y-3.5">
+          <div className="flex items-center gap-3">
+            <img
+              src={profile.avatarPath || BOT_AVATAR_IMAGE}
+              alt="Qadam Bot Avatari"
+              referrerPolicy="no-referrer"
+              className="w-12 h-12 rounded-2xl object-cover shrink-0 border border-white/60"
+            />
+            <div className="min-w-0">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                {profile.name}
+              </h3>
+              <p className="text-xs font-mono text-blue-600 dark:text-blue-400 truncate">
+                {profile.username}
+              </p>
+            </div>
+          </div>
+
+          <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
+            {profile.shortDescription}
+          </p>
+
+          <label className="block space-y-1">
+            <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
+              Telegram Chat ID (ixtiyoriy)
+            </span>
+            <input
+              type="text"
+              value={telegramChatId}
+              onChange={(e) => onChangeTelegramChatId(e.target.value)}
+              placeholder="Masalan: 123456789"
+              className="w-full px-3 py-2 rounded-2xl liquid-glass-subtle text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </label>
+
+          <button
+            type="button"
+            onClick={onOpenMiniApp}
+            className="liquid-glass-azure liquid-transition w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-2xl text-xs font-semibold text-white min-h-[44px] cursor-pointer"
+          >
+            <Smartphone className="w-4 h-4" />
+            Bot Appni ochish (Mini App)
+          </button>
+        </div>
+
+        {/* Premium Stickers Showcase (6 Stickers) */}
+        <div className="liquid-glass rounded-3xl p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+              Premium Stikerlar To‘plami
+            </h3>
+            <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+              {PREMIUM_STICKERS.length} ta stiker
+            </span>
+          </div>
+          <div className="grid grid-cols-3 gap-2.5">
+            {PREMIUM_STICKERS.map((st) => (
+              <button
+                key={st.key}
+                type="button"
+                onClick={() => {
+                  setBotView('chat');
+                  onAppendMessage({
+                    id: `st_${Date.now()}_${st.key}`,
+                    sender: 'bot',
+                    title: `Premium Stiker · ${st.label}`,
+                    text: `${st.label} stikeri Telegram bot chatiga yuborildi.`,
+                    stickerPath: st.src,
+                    timestamp: nowTime(),
+                  });
+                }}
+                title={`${st.label} stikerini yuborish`}
+                className="group relative rounded-2xl overflow-hidden border border-white/60 dark:border-white/10 cursor-pointer liquid-transition hover:scale-[1.03]"
+              >
+                <img
+                  src={st.src}
+                  alt={st.label}
+                  referrerPolicy="no-referrer"
+                  className="w-full aspect-square object-cover"
+                />
+                <span className="absolute inset-x-0 bottom-0 bg-slate-950/65 text-[10px] font-medium text-white py-0.5 px-1 truncate">
+                  {st.label}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
