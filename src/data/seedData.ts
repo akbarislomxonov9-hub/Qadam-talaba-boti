@@ -7,7 +7,7 @@ import type {
 } from '../types/qadam';
 
 export const HERO_GLASS_IMAGE =
-  '/src/assets/images/hero_liquid_glass_campus_1797325648083.jpg';
+  '/src/assets/images/hero_owl_teacher_1797415061281.jpg';
 export const STICKER_WELCOME_IMAGE =
   '/src/assets/images/sticker_welcome_owl_1797325647498.jpg';
 export const STICKER_HOMEWORK_IMAGE =
@@ -20,19 +20,89 @@ export const STICKER_SCHEDULE_IMAGE =
   '/src/assets/images/sticker_schedule_clock_1797327761272.jpg';
 export const STICKER_DIPLOMA_IMAGE =
   '/src/assets/images/sticker_diploma_star_1797327760159.jpg';
+export const STICKER_OWL_GENIUS_IMAGE =
+  '/src/assets/images/sticker_owl_genius_1797337444290.jpg';
+export const STICKER_FOCUS_IMAGE =
+  '/src/assets/images/sticker_focus_crystal_1797337444318.jpg';
+export const STICKER_NOTES_IMAGE =
+  '/src/assets/images/sticker_notes_book_1797337443259.jpg';
+export const STICKER_MEDAL_IMAGE =
+  '/src/assets/images/sticker_exam_medal_1797337448244.jpg';
+export const STICKER_COFFEE_IMAGE =
+  '/src/assets/images/sticker_coffee_break_1797337443724.jpg';
+export const STICKER_STREAK_IMAGE =
+  '/src/assets/images/sticker_streak_fire_1797337465858.jpg';
+export const STICKER_IDEA_IMAGE =
+  '/src/assets/images/sticker_brain_bulb_1797337465696.jpg';
+export const STICKER_KEY_IMAGE =
+  '/src/assets/images/sticker_campus_key_1797337465858.jpg';
+export const STICKER_GIFT_IMAGE =
+  '/src/assets/images/sticker_celebrate_gift_1797337466867.jpg';
 export const BOT_AVATAR_IMAGE =
   '/src/assets/images/bot_profile_avatar_1797326519784.jpg';
 export const BOT_DESCRIPTION_BANNER_IMAGE =
-  '/src/assets/images/bot_description_banner_1797326520191.jpg';
+  '/src/assets/images/bot_description_pro_banner_1797337819521.jpg';
 
 export const PREMIUM_STICKERS = [
   { key: 'welcome', label: 'Salomlashish', src: STICKER_WELCOME_IMAGE },
+  { key: 'owl_genius', label: 'Boyqush AI', src: STICKER_OWL_GENIUS_IMAGE },
   { key: 'homework', label: 'Vazifa raketasi', src: STICKER_HOMEWORK_IMAGE },
   { key: 'trophy', label: 'G‘alaba toji', src: STICKER_TROPHY_IMAGE },
   { key: 'shield', label: 'Xavfsizlik qalqoni', src: STICKER_SHIELD_IMAGE },
   { key: 'schedule', label: 'Dars soati', src: STICKER_SCHEDULE_IMAGE },
   { key: 'diploma', label: 'A’lochi yulduzi', src: STICKER_DIPLOMA_IMAGE },
+  { key: 'focus', label: 'Fokus qumsoati', src: STICKER_FOCUS_IMAGE },
+  { key: 'notes', label: 'Konspekt kitobi', src: STICKER_NOTES_IMAGE },
+  { key: 'medal', label: 'Imtihon medali', src: STICKER_MEDAL_IMAGE },
+  { key: 'coffee', label: 'Tanaffus qahvasi', src: STICKER_COFFEE_IMAGE },
+  { key: 'streak', label: 'Kunlik olov', src: STICKER_STREAK_IMAGE },
+  { key: 'idea', label: 'Yorqin g‘oya', src: STICKER_IDEA_IMAGE },
+  { key: 'key', label: 'Profil kaliti', src: STICKER_KEY_IMAGE },
+  { key: 'gift', label: 'Bayram sovg‘asi', src: STICKER_GIFT_IMAGE },
 ] as const;
+
+export const SAMPLE_STUDY_NOTES = [
+  {
+    id: 'note_1',
+    subject: 'Algoritmlar va ma’lumotlar tuzilmasi',
+    title: 'Dijkstra vs A* qisqa yo‘l algoritmlari',
+    content:
+      'Dijkstra manfiy vaznsiz barcha qirralarni kengaytiradi (O((V+E) log V)). A* esa evristika h(n) yordamida maqsadga yaqin tugunlarni ustuvor tekshiradi.',
+    updatedAt: '2026-12-14',
+  },
+  {
+    id: 'note_2',
+    subject: 'Ma’lumotlar bazasi tizimlari',
+    title: '3NF Normalizatsiya qoidalari',
+    content:
+      '1NF: atomar qiymatlar. 2NF: to‘liq funksional bog‘liqlik. 3NF: tranzitiv bog‘liqliklar yo‘q.',
+    updatedAt: '2026-12-13',
+  },
+];
+
+export const SAMPLE_FLASHCARDS = [
+  {
+    id: 'fc_1',
+    subject: 'Algoritmlar',
+    question: 'Binary Search vaqt murakkabligi qanday?',
+    answer: 'O(log n) — saralangan massivda har qadamda qidiruv maydoni 2 barobar qisqaradi.',
+    mastered: false,
+  },
+  {
+    id: 'fc_2',
+    subject: 'Ma’lumotlar bazasi',
+    question: 'ACID qisqartmasi nimani anglatadi?',
+    answer: 'Atomicity, Consistency, Isolation, Durability — tranzaksiya kafolatlari.',
+    mastered: true,
+  },
+  {
+    id: 'fc_3',
+    subject: 'Kompyuter tarmoqlari',
+    question: 'HTTPS qaysi standart portdan foydalanadi?',
+    answer: 'TCP 443 porti (TLS shifrlash qatlami bilan).',
+    mastered: false,
+  },
+];
 
 export const SAMPLE_SCHEDULES: ScheduleItem[] = [
   {

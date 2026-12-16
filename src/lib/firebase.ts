@@ -11,9 +11,10 @@ import {
   getDoc,
   getDocFromServer,
   getDocs,
-  getFirestore,
+  initializeFirestore,
   limit,
-  orderBy,
+  persistentLocalCache,
+  persistentMultipleTabManager,
   query,
   serverTimestamp,
   setDoc,
@@ -34,7 +35,15 @@ import {
 } from '../types/qadam';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const db = initializeFirestore(
+  app,
+  {
+    localCache: persistentLocalCache({
+      tabManager: persistentMultipleTabManager(),
+    }),
+  },
+  firebaseConfig.firestoreDatabaseId
+);
 export const auth = getAuth(app);
 
 export enum OperationType {
@@ -90,12 +99,14 @@ export function handleFirestoreError(
 }
 
 export async function testConnection(): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return false;
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
     return true;
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
       return false;
     }
     return true;
@@ -171,11 +182,13 @@ export async function fetchLeaderboard(): Promise<LeaderboardEntry[]> {
     const q = query(
       collection(db, path),
       where('isPublic', '==', true),
-      orderBy('xp', 'desc'),
-      limit(25)
+      limit(50)
     );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => d.data() as LeaderboardEntry);
+    return snap.docs
+      .map((d) => d.data() as LeaderboardEntry)
+      .sort((a, b) => (b.xp || 0) - (a.xp || 0))
+      .slice(0, 25);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }

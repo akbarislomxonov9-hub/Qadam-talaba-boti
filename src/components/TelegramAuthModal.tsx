@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { BotMessage, TelegramSessionUser } from '../types/qadam';
 import { STICKER_SHIELD_IMAGE, STICKER_WELCOME_IMAGE } from '../data/seedData';
+import { safePostJson } from '../lib/safeFetch';
 
 interface TelegramAuthModalProps {
   open: boolean;
@@ -92,24 +93,17 @@ export const TelegramAuthModal: React.FC<TelegramAuthModalProps> = ({
     setError('');
     setLoading(true);
     try {
-      const res = await fetch('/api/auth/telegram/instant', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          username,
-          displayName: displayName.trim() || undefined,
-          groupName: groupName.trim() || 'KI-214',
-        }),
+      const res = await safePostJson<any>('/api/auth/telegram/instant', {
+        username,
+        displayName: displayName.trim() || undefined,
+        groupName: groupName.trim() || 'KI-214',
       });
-      const data = await res.json();
-      if (!res.ok || !data?.token || !data?.session) {
-        setError(data?.error || '@username noto‘g‘ri');
+      if (!res.ok || !res.data?.token || !res.data?.session) {
+        setError(res.error || res.data?.error || '@username noto‘g‘ri');
         return;
       }
-      onAuthenticated(data.token, data.session);
+      onAuthenticated(res.data.token, res.data.session);
       onClose();
-    } catch {
-      setError('Server bilan aloqa o‘rnatilmadi');
     } finally {
       setLoading(false);
     }
@@ -120,26 +114,19 @@ export const TelegramAuthModal: React.FC<TelegramAuthModalProps> = ({
     setError('');
     setLoading(true);
     try {
-      const res = await fetch('/api/userbot/send-code', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          phone: phoneInput,
-          displayName: displayName.trim() || undefined,
-          groupName: groupName.trim() || 'KI-214',
-        }),
+      const res = await safePostJson<any>('/api/userbot/send-code', {
+        phone: phoneInput,
+        displayName: displayName.trim() || undefined,
+        groupName: groupName.trim() || 'KI-214',
       });
-      const data = await res.json();
-      if (!res.ok || !data?.challengeId) {
-        setError(data?.error || 'Telegramga kod yuborishda xatolik');
+      if (!res.ok || !res.data?.challengeId) {
+        setError(res.error || res.data?.error || 'Telegramga kod yuborishda xatolik');
         return;
       }
-      setChallengeId(data.challengeId);
-      setPhoneInput(data.phone || phoneInput);
-      setIsCodeViaApp(Boolean(data.isCodeViaApp));
+      setChallengeId(res.data.challengeId);
+      setPhoneInput(res.data.phone || phoneInput);
+      setIsCodeViaApp(Boolean(res.data.isCodeViaApp));
       setPhoneStep('code');
-    } catch {
-      setError('Server bilan aloqa o‘rnatilmadi');
     } finally {
       setLoading(false);
     }
@@ -150,19 +137,12 @@ export const TelegramAuthModal: React.FC<TelegramAuthModalProps> = ({
     setError('');
     setResendingPhone(true);
     try {
-      const res = await fetch('/api/userbot/resend-code', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ challengeId }),
-      });
-      const data = await res.json();
+      const res = await safePostJson<any>('/api/userbot/resend-code', { challengeId });
       if (!res.ok) {
-        setError(data?.error || 'Kodni qayta yuborishda xatolik');
+        setError(res.error || res.data?.error || 'Kodni qayta yuborishda xatolik');
         return;
       }
-      setIsCodeViaApp(Boolean(data.isCodeViaApp));
-    } catch {
-      setError('Server bilan aloqa o‘rnatilmadi');
+      setIsCodeViaApp(Boolean(res.data?.isCodeViaApp));
     } finally {
       setResendingPhone(false);
     }
@@ -173,47 +153,40 @@ export const TelegramAuthModal: React.FC<TelegramAuthModalProps> = ({
     setError('');
     setLoading(true);
     try {
-      const res = await fetch('/api/userbot/verify-code', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          challengeId,
-          code: telegramCode,
-        }),
+      const res = await safePostJson<any>('/api/userbot/verify-code', {
+        challengeId,
+        code: telegramCode,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data?.error || 'Kod noto‘g‘ri');
+      if (!res.ok || !res.data) {
+        setError(res.error || res.data?.error || 'Kod noto‘g‘ri');
         return;
       }
 
-      if (data.status === '2fa_required') {
-        setTwoFactorHint(data.hint || '');
+      if (res.data.status === '2fa_required') {
+        setTwoFactorHint(res.data.hint || '');
         setPhoneStep('2fa');
         return;
       }
 
-      if (data.status === 'connected' && data.token && data.session) {
+      if (res.data.status === 'connected' && res.data.token && res.data.session) {
         onAppendBotMessage({
           id: `ub_connected_${Date.now()}`,
           sender: 'bot',
           command: '/profil',
           title: 'Telegram Profili Muvaffaqiyatli Ulandi',
           text: [
-            `Foydalanuvchi: ${data.session.displayName} (${data.session.username})`,
-            `Telefon: ${data.session.phone || phoneInput}`,
+            `Foydalanuvchi: ${res.data.session.displayName} (${res.data.session.username})`,
+            `Telefon: ${res.data.session.phone || phoneInput}`,
             '',
-            'Avtomatik himoya yoqildi! Endi sizga kimdandir xabar, rasm, video, fayl, havola yoki QR kod kelsa, o‘zingiz tekshirmasdan turib bot avtomatik ravishda yuboruvchini (ism, ID, @username, telefon) va xavfsizlik xulosasini ko‘rsatadi.',
+            'Avtomatik 24/7 offline himoya yoqildi! Endi sizga kimdandir xabar, rasm, video, fayl, havola yoki QR kod kelsa, sayt yopiq bo‘lganda ham bot bir marta va aniq xabar beradi.',
           ].join('\n'),
           stickerPath: STICKER_SHIELD_IMAGE,
           sentLive: true,
           timestamp: nowTime(),
         });
-        onAuthenticated(data.token, data.session);
+        onAuthenticated(res.data.token, res.data.session);
         onClose();
       }
-    } catch {
-      setError('Kodni tekshirishda xatolik');
     } finally {
       setLoading(false);
     }
@@ -224,17 +197,12 @@ export const TelegramAuthModal: React.FC<TelegramAuthModalProps> = ({
     setError('');
     setLoading(true);
     try {
-      const res = await fetch('/api/userbot/verify-password', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          challengeId,
-          password: twoFactorPassword,
-        }),
+      const res = await safePostJson<any>('/api/userbot/verify-password', {
+        challengeId,
+        password: twoFactorPassword,
       });
-      const data = await res.json();
-      if (!res.ok || !data?.token || !data?.session) {
-        setError(data?.error || '2-bosqichli parol noto‘g‘ri');
+      if (!res.ok || !res.data?.token || !res.data?.session) {
+        setError(res.error || res.data?.error || '2-bosqichli parol noto‘g‘ri');
         return;
       }
 
@@ -242,21 +210,19 @@ export const TelegramAuthModal: React.FC<TelegramAuthModalProps> = ({
         id: `ub_2fa_connected_${Date.now()}`,
         sender: 'bot',
         command: '/profil',
-        title: 'Profil 2FA bilan Ulandi va Avtomatik Himoya Faol',
+        title: 'Profil 2FA bilan Ulandi va 24/7 Himoya Faol',
         text: [
-          `Foydalanuvchi: ${data.session.displayName} (${data.session.username})`,
-          `Telefon: ${data.session.phone || phoneInput}`,
+          `Foydalanuvchi: ${res.data.session.displayName} (${res.data.session.username})`,
+          `Telefon: ${res.data.session.phone || phoneInput}`,
           '',
-          'Endi keluvchi barcha xabarlar, rasmlar, videolar, QR kodlar va fayllar avtomatik nazoratga olindi.',
+          'Endi keluvchi barcha xabarlar, rasmlar, videolar, QR kodlar va fayllar offline rejimda ham nazoratga olindi.',
         ].join('\n'),
         stickerPath: STICKER_SHIELD_IMAGE,
         sentLive: true,
         timestamp: nowTime(),
       });
-      onAuthenticated(data.token, data.session);
+      onAuthenticated(res.data.token, res.data.session);
       onClose();
-    } catch {
-      setError('2-bosqichli parolni tekshirishda xatolik');
     } finally {
       setLoading(false);
     }
@@ -267,45 +233,38 @@ export const TelegramAuthModal: React.FC<TelegramAuthModalProps> = ({
     setError('');
     setLoading(true);
     try {
-      const res = await fetch('/api/auth/telegram/request-code', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          username,
-          displayName: displayName.trim() || undefined,
-          groupName: groupName.trim() || 'KI-214',
-          codeLength,
-          purpose: 'login',
-          chatId: telegramChatId.trim() || undefined,
-        }),
+      const res = await safePostJson<any>('/api/auth/telegram/request-code', {
+        username,
+        displayName: displayName.trim() || undefined,
+        groupName: groupName.trim() || 'KI-214',
+        codeLength,
+        purpose: 'login',
+        chatId: telegramChatId.trim() || undefined,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data?.error || 'Kod yuborishda xatolik');
+      if (!res.ok || !res.data) {
+        setError(res.error || res.data?.error || 'Kod yuborishda xatolik');
         return;
       }
 
-      if (data?.botPost) {
+      if (res.data?.botPost) {
         onAppendBotMessage({
-          id: data.botPost.id,
+          id: res.data.botPost.id,
           sender: 'bot',
-          command: data.botPost.command,
-          title: data.botPost.title,
-          text: data.botPost.text,
-          stickerPath: data.botPost.stickerPath || STICKER_WELCOME_IMAGE,
-          buttons: data.botPost.buttons,
-          sentLive: data.sentLive,
+          command: res.data.botPost.command,
+          title: res.data.botPost.title,
+          text: res.data.botPost.text,
+          stickerPath: res.data.botPost.stickerPath || STICKER_WELCOME_IMAGE,
+          buttons: res.data.botPost.buttons,
+          sentLive: res.data.sentLive,
           timestamp: nowTime(),
         });
       }
 
-      setBotSentLive(Boolean(data.sentLive));
-      setDeepLinkUrl(typeof data.deepLinkUrl === 'string' ? data.deepLinkUrl : null);
-      if (data.botUsername) setBotHandle(String(data.botUsername));
-      setUsername(data.username || username);
+      setBotSentLive(Boolean(res.data.sentLive));
+      setDeepLinkUrl(typeof res.data.deepLinkUrl === 'string' ? res.data.deepLinkUrl : null);
+      if (res.data.botUsername) setBotHandle(String(res.data.botUsername));
+      setUsername(res.data.username || username);
       setUsernameStep('verify');
-    } catch {
-      setError('Server bilan aloqa o‘rnatilmadi');
     } finally {
       setLoading(false);
     }
@@ -316,24 +275,17 @@ export const TelegramAuthModal: React.FC<TelegramAuthModalProps> = ({
     setError('');
     setLoading(true);
     try {
-      const res = await fetch('/api/auth/telegram/verify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          username,
-          code: otpInput,
-          purpose: 'login',
-        }),
+      const res = await safePostJson<any>('/api/auth/telegram/verify', {
+        username,
+        code: otpInput,
+        purpose: 'login',
       });
-      const data = await res.json();
-      if (!res.ok || !data?.token || !data?.session) {
-        setError(data?.error || 'Kod noto‘g‘ri');
+      if (!res.ok || !res.data?.token || !res.data?.session) {
+        setError(res.error || res.data?.error || 'Kod noto‘g‘ri');
         return;
       }
-      onAuthenticated(data.token, data.session);
+      onAuthenticated(res.data.token, res.data.session);
       onClose();
-    } catch {
-      setError('Tasdiqlashda xatolik');
     } finally {
       setLoading(false);
     }

@@ -1,11 +1,18 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
+import { AnimatePresence, motion } from 'motion/react';
 import {
+  BookOpen,
   Bot,
+  Calendar,
   Database,
+  GraduationCap,
+  HelpCircle,
+  Home,
   LogIn,
   LogOut,
   Moon,
+  Smartphone,
   Sparkles,
   Sun,
 } from 'lucide-react';
@@ -33,10 +40,13 @@ import {
 import {
   COMMUNITY_LEADERBOARD_SEED,
   HERO_GLASS_IMAGE,
+  PREMIUM_STICKERS,
   SAMPLE_EXAMS,
+  SAMPLE_FLASHCARDS,
   SAMPLE_GRADES,
   SAMPLE_HOMEWORKS,
   SAMPLE_SCHEDULES,
+  SAMPLE_STUDY_NOTES,
   STICKER_HOMEWORK_IMAGE,
   STICKER_TROPHY_IMAGE,
   STICKER_WELCOME_IMAGE,
@@ -45,10 +55,12 @@ import type {
   AppSurfaceMode,
   BotMessage,
   ExamItem,
+  FlashcardItem,
   GradeItem,
   HomeworkItem,
   LeaderboardEntry,
   ScheduleItem,
+  StudyNoteItem,
   TelegramSessionUser,
 } from './types/qadam';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
@@ -58,6 +70,14 @@ import { GradesAndLeaderboardSection } from './components/GradesAndLeaderboardSe
 import { TelegramBotStudio } from './components/TelegramBotStudio';
 import { MobileAndMiniAppShell } from './components/MobileAndMiniAppShell';
 import { TelegramAuthModal } from './components/TelegramAuthModal';
+import { OwlAssistantPanel } from './components/OwlAssistantPanel';
+import { ProToolsSection } from './components/ProToolsSection';
+import { OnboardingTourModal } from './components/OnboardingTourModal';
+import {
+  enqueueOfflineAction,
+  flushOfflineOutbox,
+  warmOfflineCache,
+} from './lib/offlineSync';
 
 function computeGpa(grades: GradeItem[]): number {
   if (grades.length === 0) return 4.6;
@@ -90,50 +110,171 @@ export default function App() {
   const [telegramSession, setTelegramSession] = useState<TelegramSessionUser | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalPurpose, setAuthModalPurpose] = useState<'login' | 'link'>('login');
+  const [activeNavId, setActiveNavId] = useState<
+    'home' | 'schedule' | 'tasks' | 'grades' | 'pro' | 'mobile' | 'bot'
+  >(isTelegramMiniAppParam ? 'mobile' : 'home');
+  const [tourOpen, setTourOpen] = useState<boolean>(() => {
+    try {
+      return !localStorage.getItem('qadam_onboarding_seen_v1');
+    } catch {
+      return true;
+    }
+  });
 
-  const [groupName, setGroupName] = useState('KI-214');
-  const [telegramChatId, setTelegramChatId] = useState('');
+  const closeOnboardingTour = () => {
+    setTourOpen(false);
+    try {
+      localStorage.setItem('qadam_onboarding_seen_v1', '1');
+    } catch {
+      // ignore storage error
+    }
+  };
 
-  const [schedules, setSchedules] = useState<ScheduleItem[]>(SAMPLE_SCHEDULES);
-  const [homeworks, setHomeworks] = useState<HomeworkItem[]>(SAMPLE_HOMEWORKS);
-  const [exams, setExams] = useState<ExamItem[]>(SAMPLE_EXAMS);
-  const [grades, setGrades] = useState<GradeItem[]>(SAMPLE_GRADES);
+  const handleFocusTourTarget = useCallback(
+    (targetId: string, surf?: 'web' | 'bot' | 'mobile') => {
+      setSurface(surf || 'web');
+      if (targetId === 'telegram-bot-bolimi') setActiveNavId('bot');
+      else if (targetId === 'pro-boyqush-bolimi') setActiveNavId('pro');
+      else if (targetId === 'vazifalar-bolimi') setActiveNavId('tasks');
+      else if (targetId === 'jadval-bolimi') setActiveNavId('schedule');
+      else setActiveNavId('home');
+    },
+    []
+  );
+
+  const [groupName, setGroupName] = useState<string>(() => {
+    try {
+      return localStorage.getItem('qadam_group_v1') || 'KI-214';
+    } catch {
+      return 'KI-214';
+    }
+  });
+  const [telegramChatId, setTelegramChatId] = useState<string>(() => {
+    try {
+      return localStorage.getItem('qadam_tg_chat_v1') || '';
+    } catch {
+      return '';
+    }
+  });
+
+  const [schedules, setSchedules] = useState<ScheduleItem[]>(() => {
+    try {
+      const saved = localStorage.getItem('qadam_schedules_v1');
+      if (saved) return JSON.parse(saved) as ScheduleItem[];
+    } catch {
+      // Ignore storage error
+    }
+    return SAMPLE_SCHEDULES;
+  });
+  const [homeworks, setHomeworks] = useState<HomeworkItem[]>(() => {
+    try {
+      const saved = localStorage.getItem('qadam_homeworks_v1');
+      if (saved) return JSON.parse(saved) as HomeworkItem[];
+    } catch {
+      // Ignore storage error
+    }
+    return SAMPLE_HOMEWORKS;
+  });
+  const [exams, setExams] = useState<ExamItem[]>(() => {
+    try {
+      const saved = localStorage.getItem('qadam_exams_v1');
+      if (saved) return JSON.parse(saved) as ExamItem[];
+    } catch {
+      // Ignore storage error
+    }
+    return SAMPLE_EXAMS;
+  });
+  const [grades, setGrades] = useState<GradeItem[]>(() => {
+    try {
+      const saved = localStorage.getItem('qadam_grades_v1');
+      if (saved) return JSON.parse(saved) as GradeItem[];
+    } catch {
+      // Ignore storage error
+    }
+    return SAMPLE_GRADES;
+  });
+  const [notes, setNotes] = useState<StudyNoteItem[]>(() => {
+    try {
+      const saved = localStorage.getItem('qadam_notes_v1');
+      if (saved) return JSON.parse(saved) as StudyNoteItem[];
+    } catch {
+      // Ignore storage error
+    }
+    return SAMPLE_STUDY_NOTES;
+  });
+  const [flashcards, setFlashcards] = useState<FlashcardItem[]>(() => {
+    try {
+      const saved = localStorage.getItem('qadam_flashcards_v1');
+      if (saved) return JSON.parse(saved) as FlashcardItem[];
+    } catch {
+      // Ignore storage error
+    }
+    return SAMPLE_FLASHCARDS;
+  });
+  const [focusSessions, setFocusSessions] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem('qadam_focus_v1');
+      if (saved) return Number(saved) || 2;
+    } catch {
+      // Ignore storage error
+    }
+    return 2;
+  });
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>(COMMUNITY_LEADERBOARD_SEED);
 
-  const [bonusXp, setBonusXp] = useState(120);
+  const [bonusXp, setBonusXp] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem('qadam_bonus_xp_v1');
+      if (saved) return Number(saved) || 120;
+    } catch {
+      // Ignore storage error
+    }
+    return 120;
+  });
   const [toast, setToast] = useState<string | null>(null);
   const [heroImageError, setHeroImageError] = useState(false);
   const [loadingCloud, setLoadingCloud] = useState(false);
 
-  const [botMessages, setBotMessages] = useState<BotMessage[]>([
-    {
-      id: 'init_bot_msg',
-      sender: 'bot',
-      command: '/start',
-      title: 'Qadam Talaba Yordamchisi',
-      text: 'Salom! Men Qadam botiman. /start tugmasini bosing — sizga premium stiker, rangli oynali menyu, profil ulash va link/QR/fayl xavfsizlik nazoratini yuboraman.',
-      stickerPath: STICKER_WELCOME_IMAGE,
-      buttons: [
-        [
-          { text: '📅 Dars jadvali', callbackData: 'menu_schedule', color: 'azure' },
-          { text: '📚 Uyga vazifalar', callbackData: 'menu_homeworks', color: 'emerald' },
+  const [botMessages, setBotMessages] = useState<BotMessage[]>(() => {
+    try {
+      const saved = localStorage.getItem('qadam_bot_messages_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed as BotMessage[];
+      }
+    } catch {
+      // Ignore storage error
+    }
+    return [
+      {
+        id: 'init_bot_msg',
+        sender: 'bot',
+        command: '/start',
+        title: 'Qadam Talaba Yordamchisi',
+        text: 'Salom! Men Qadam botiman. /start tugmasini bosing — sizga premium stiker, rangli oynali menyu, profil ulash va link/QR/fayl xavfsizlik nazoratini yuboraman.',
+        stickerPath: STICKER_WELCOME_IMAGE,
+        buttons: [
+          [
+            { text: '📅 Dars jadvali', callbackData: 'menu_schedule', color: 'azure' },
+            { text: '📚 Uyga vazifalar', callbackData: 'menu_homeworks', color: 'emerald' },
+          ],
+          [
+            { text: '📝 Imtihon kunlari', callbackData: 'menu_exams', color: 'amber' },
+            { text: '🏆 Peshqadamlar', callbackData: 'menu_leaderboard', color: 'cyan' },
+          ],
+          [
+            { text: '🛡️ Xavfsizlik / QR / Link', callbackData: 'menu_security', color: 'rose' },
+            { text: '🔗 Profilni ulash', callbackData: 'menu_profile_link', color: 'emerald' },
+          ],
+          [
+            { text: '❓ Profil ulash nimaga kerak?', callbackData: 'menu_why_link', color: 'violet' },
+          ],
+          [{ text: '✨ Qadam Bot Appni ochish', webAppUrl: '/?mode=miniapp', color: 'azure' }],
         ],
-        [
-          { text: '📝 Imtihon kunlari', callbackData: 'menu_exams', color: 'amber' },
-          { text: '🏆 Peshqadamlar', callbackData: 'menu_leaderboard', color: 'cyan' },
-        ],
-        [
-          { text: '🛡️ Xavfsizlik / QR / Link', callbackData: 'menu_security', color: 'rose' },
-          { text: '🔗 Profilni ulash', callbackData: 'menu_profile_link', color: 'emerald' },
-        ],
-        [
-          { text: '❓ Profil ulash nimaga kerak?', callbackData: 'menu_why_link', color: 'violet' },
-        ],
-        [{ text: '✨ Qadam Bot Appni ochish', webAppUrl: '/?mode=miniapp', color: 'azure' }],
-      ],
-      timestamp: '09:00',
-    },
-  ]);
+        timestamp: '09:00',
+      },
+    ];
+  });
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -213,6 +354,14 @@ export default function App() {
     es.onmessage = (event) => {
       try {
         const payload = JSON.parse(event.data);
+        if (payload?.type === 'userbot_linked' && payload?.session) {
+          setTelegramSession(payload.session);
+          if (payload.session.groupName) setGroupName(payload.session.groupName);
+          if (payload.session.telegramId) setTelegramChatId(String(payload.session.telegramId));
+          showToast(
+            `${payload.session.username} profili bot ichidan muvaffaqiyatli ulandi`
+          );
+        }
         if (payload?.post) {
           setBotMessages((prev) => [
             ...prev,
@@ -222,7 +371,8 @@ export default function App() {
               command: payload.post.command || '/auto_guard',
               title: payload.post.title,
               text: payload.post.text,
-              stickerPath: payload.post.stickerPath,
+              stickerPath: payload.post.stickerPath ? payload.post.stickerPath : undefined,
+              mediaPreview: payload.mediaPreview || undefined,
               buttons: payload.post.buttons,
               securityReport: payload.report || undefined,
               senderGuard: payload.senderGuard,
@@ -243,6 +393,59 @@ export default function App() {
       es.close();
     };
   }, [telegramToken, showToast]);
+
+  // Warm offline asset cache & automatically sync queued offline actions when online
+  useEffect(() => {
+    void warmOfflineCache();
+    const syncNow = () => {
+      void flushOfflineOutbox().then(({ synced }) => {
+        if (synced > 0) {
+          showToast(`Internet tiklandi — ${synced} ta oflayn harakat Telegramga yuborildi`);
+        }
+      });
+    };
+    if (navigator.onLine) syncNow();
+    window.addEventListener('online', syncNow);
+    return () => window.removeEventListener('online', syncNow);
+  }, [showToast]);
+
+  // Persist complete workspace data locally so full app works seamlessly offline
+  useEffect(() => {
+    try {
+      localStorage.setItem('qadam_schedules_v1', JSON.stringify(schedules));
+      localStorage.setItem('qadam_homeworks_v1', JSON.stringify(homeworks));
+      localStorage.setItem('qadam_exams_v1', JSON.stringify(exams));
+      localStorage.setItem('qadam_grades_v1', JSON.stringify(grades));
+      localStorage.setItem('qadam_notes_v1', JSON.stringify(notes));
+      localStorage.setItem('qadam_flashcards_v1', JSON.stringify(flashcards));
+      localStorage.setItem('qadam_focus_v1', String(focusSessions));
+      localStorage.setItem('qadam_bonus_xp_v1', String(bonusXp));
+      localStorage.setItem('qadam_group_v1', groupName);
+      if (telegramChatId) localStorage.setItem('qadam_tg_chat_v1', telegramChatId);
+
+      // Keep recent bot messages offline (omit oversized base64 media payloads to protect quota)
+      const compactMsgs = botMessages.slice(-25).map((m) =>
+        m.mediaPreview?.dataUrl && m.mediaPreview.dataUrl.length > 120_000
+          ? { ...m, mediaPreview: { ...m.mediaPreview, dataUrl: '' } }
+          : m
+      );
+      localStorage.setItem('qadam_bot_messages_v1', JSON.stringify(compactMsgs));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [
+    schedules,
+    homeworks,
+    exams,
+    grades,
+    notes,
+    flashcards,
+    focusSessions,
+    bonusXp,
+    groupName,
+    telegramChatId,
+    botMessages,
+  ]);
 
   // Load leaderboard publicly & user collections when authenticated
   useEffect(() => {
@@ -430,31 +633,31 @@ export default function App() {
   };
 
   const handleSendHomeworkToTelegram = async (hw: HomeworkItem) => {
-    const res = await fetch('/api/bot/send-homework', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        subject: hw.subject,
-        title: hw.title,
-        description: hw.description,
-        dueDate: hw.dueDate,
-        priority: hw.priority,
-        chatId: telegramChatId.trim() || undefined,
-      }),
-    });
-    const data = await res.json();
-    if (data?.post) {
+    const body = {
+      subject: hw.subject,
+      title: hw.title,
+      description: hw.description,
+      dueDate: hw.dueDate,
+      priority: hw.priority,
+      chatId: telegramChatId.trim() || undefined,
+    };
+
+    const appendLocalHomeworkMsg = (sentLive: boolean, id?: string, title?: string, text?: string, stickerPath?: string, buttons?: BotMessage['buttons']) => {
       setBotMessages((prev) => [
         ...prev,
         {
-          id: data.post.id,
+          id: id || `hw_off_${Date.now()}`,
           sender: 'bot',
           command: '/vazifalar',
-          title: data.post.title,
-          text: data.post.text,
-          stickerPath: data.post.stickerPath || STICKER_HOMEWORK_IMAGE,
-          buttons: data.post.buttons,
-          sentLive: data.post.sentLive,
+          title: title || `Uyga Vazifa: ${hw.subject}`,
+          text:
+            text ||
+            `Topshiriq: ${hw.title}\nMuddat: ${hw.dueDate} · Muhimlik: ${hw.priority}${
+              sentLive ? '' : '\n\n(Oflayn navbatga olindi — internet ulanganda Telegramga yuboriladi)'
+            }`,
+          stickerPath: stickerPath || STICKER_HOMEWORK_IMAGE,
+          buttons,
+          sentLive,
           timestamp: new Date().toLocaleTimeString('uz-UZ', {
             hour: '2-digit',
             minute: '2-digit',
@@ -464,10 +667,45 @@ export default function App() {
       setHomeworks((prev) =>
         prev.map((h) => (h.id === hw.id ? { ...h, sentToTelegram: true } : h))
       );
-      if (user) await markHomeworkTelegramDoc(hw.id);
+      if (user && navigator.onLine) {
+        void markHomeworkTelegramDoc(hw.id).catch(() => null);
+      }
       setBonusXp((x) => x + 10);
-      showToast('Uyga vazifa stiker bilan Telegram botga yuborildi · +10 XP');
+    };
+
+    try {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        throw new Error('offline');
+      }
+      const res = await fetch('/api/bot/send-homework', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      if (data?.post) {
+        appendLocalHomeworkMsg(
+          Boolean(data.post.sentLive),
+          data.post.id,
+          data.post.title,
+          data.post.text,
+          data.post.stickerPath,
+          data.post.buttons
+        );
+        showToast('Uyga vazifa stiker bilan Telegram botga yuborildi · +10 XP');
+        return;
+      }
+    } catch {
+      // Fallback to offline queue
     }
+
+    enqueueOfflineAction({
+      endpoint: '/api/bot/send-homework',
+      body,
+      label: `Uyga vazifa: ${hw.subject}`,
+    });
+    appendLocalHomeworkMsg(false);
+    showToast('Oflayn saqlandi — internet ulanganda Telegramga yuboriladi · +10 XP');
   };
 
   const handleAddExam = async (
@@ -490,31 +728,31 @@ export default function App() {
   };
 
   const handleSendExamToTelegram = async (ex: ExamItem) => {
-    const res = await fetch('/api/bot/send-exam', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        subject: ex.subject,
-        examDate: ex.examDate,
-        examTime: ex.examTime,
-        room: ex.room,
-        format: ex.format,
-        chatId: telegramChatId.trim() || undefined,
-      }),
-    });
-    const data = await res.json();
-    if (data?.post) {
+    const body = {
+      subject: ex.subject,
+      examDate: ex.examDate,
+      examTime: ex.examTime,
+      room: ex.room,
+      format: ex.format,
+      chatId: telegramChatId.trim() || undefined,
+    };
+
+    const appendLocalExamMsg = (sentLive: boolean, id?: string, title?: string, text?: string, stickerPath?: string, buttons?: BotMessage['buttons']) => {
       setBotMessages((prev) => [
         ...prev,
         {
-          id: data.post.id,
+          id: id || `ex_off_${Date.now()}`,
           sender: 'bot',
           command: '/imtihonlar',
-          title: data.post.title,
-          text: data.post.text,
-          stickerPath: data.post.stickerPath || STICKER_TROPHY_IMAGE,
-          buttons: data.post.buttons,
-          sentLive: data.post.sentLive,
+          title: title || `Imtihon Eslatmasi: ${ex.subject}`,
+          text:
+            text ||
+            `Sana: ${ex.examDate} · Soat: ${ex.examTime}\nAuditoriya: ${ex.room} · Format: ${ex.format}${
+              sentLive ? '' : '\n\n(Oflayn navbatga olindi — internet ulanganda Telegramga yuboriladi)'
+            }`,
+          stickerPath: stickerPath || STICKER_TROPHY_IMAGE,
+          buttons,
+          sentLive,
           timestamp: new Date().toLocaleTimeString('uz-UZ', {
             hour: '2-digit',
             minute: '2-digit',
@@ -526,10 +764,45 @@ export default function App() {
           item.id === ex.id ? { ...item, remindedOnTelegram: true } : item
         )
       );
-      if (user) await markExamRemindedDoc(ex.id);
+      if (user && navigator.onLine) {
+        void markExamRemindedDoc(ex.id).catch(() => null);
+      }
       setBonusXp((x) => x + 10);
-      showToast('Imtihon eslatmasi Telegram botga yuborildi · +10 XP');
+    };
+
+    try {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        throw new Error('offline');
+      }
+      const res = await fetch('/api/bot/send-exam', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      if (data?.post) {
+        appendLocalExamMsg(
+          Boolean(data.post.sentLive),
+          data.post.id,
+          data.post.title,
+          data.post.text,
+          data.post.stickerPath,
+          data.post.buttons
+        );
+        showToast('Imtihon eslatmasi Telegram botga yuborildi · +10 XP');
+        return;
+      }
+    } catch {
+      // Fallback to offline queue
     }
+
+    enqueueOfflineAction({
+      endpoint: '/api/bot/send-exam',
+      body,
+      label: `Imtihon: ${ex.subject}`,
+    });
+    appendLocalExamMsg(false);
+    showToast('Oflayn saqlandi — internet ulanganda Telegramga yuboriladi · +10 XP');
   };
 
   const handleAddGrade = async (
@@ -548,6 +821,115 @@ export default function App() {
   const handleDeleteGrade = async (id: string) => {
     setGrades((prev) => prev.filter((g) => g.id !== id));
     if (user) await deleteGradeDoc(id);
+  };
+
+  const handleAddNote = (note: Omit<StudyNoteItem, 'id' | 'updatedAt'>) => {
+    const newNote: StudyNoteItem = {
+      ...note,
+      id: generateSafeId('note'),
+      updatedAt: new Date().toISOString().slice(0, 10),
+    };
+    setNotes((prev) => [newNote, ...prev]);
+    setBonusXp((x) => x + 5);
+    showToast('Konspekt saqlandi · +5 XP');
+  };
+
+  const handleDeleteNote = (id: string) => {
+    setNotes((prev) => prev.filter((n) => n.id !== id));
+  };
+
+  const handleAddFlashcard = (card: Omit<FlashcardItem, 'id' | 'mastered'>) => {
+    const newCard: FlashcardItem = {
+      ...card,
+      id: generateSafeId('fc'),
+      mastered: false,
+    };
+    setFlashcards((prev) => [newCard, ...prev]);
+    showToast('Yangi fleshkarta qo‘shildi');
+  };
+
+  const handleToggleFlashcardMastered = (id: string) => {
+    setFlashcards((prev) =>
+      prev.map((fc) => (fc.id === id ? { ...fc, mastered: !fc.mastered } : fc))
+    );
+  };
+
+  const handleDeleteFlashcard = (id: string) => {
+    setFlashcards((prev) => prev.filter((fc) => fc.id !== id));
+  };
+
+  const handleCompleteFocusSession = () => {
+    setFocusSessions((c) => c + 1);
+    setBonusXp((x) => x + 15);
+    showToast('Fokus sessiya yakunlandi · +15 XP');
+  };
+
+  const handleSendStickerToTelegram = async (stickerKey: string) => {
+    const matched = PREMIUM_STICKERS.find((s) => s.key === stickerKey);
+    const body = {
+      stickerKey,
+      chatId: telegramChatId.trim() || undefined,
+    };
+
+    try {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        throw new Error('offline');
+      }
+      const res = await fetch('/api/bot/send-sticker', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      if (data?.post) {
+        setBotMessages((prev) => [
+          ...prev,
+          {
+            id: data.post.id,
+            sender: 'bot',
+            command: '/stikerlar',
+            title: data.post.title,
+            text: data.post.text,
+            stickerPath: data.post.stickerPath || matched?.src,
+            buttons: data.post.buttons,
+            sentLive: data.post.sentLive,
+            timestamp: new Date().toLocaleTimeString('uz-UZ', {
+              hour: '2-digit',
+              minute: '2-digit',
+            }),
+          },
+        ]);
+      }
+      showToast(
+        data?.sentLive
+          ? `${matched?.label || 'Premium'} stikeri Telegram botga yuborildi`
+          : `${matched?.label || 'Premium'} stikeri bot oynasiga joylandi`
+      );
+      return;
+    } catch {
+      enqueueOfflineAction({
+        endpoint: '/api/bot/send-sticker',
+        body,
+        label: `Stiker: ${matched?.label || stickerKey}`,
+      });
+      setBotMessages((prev) => [
+        ...prev,
+        {
+          id: `st_off_${Date.now()}_${stickerKey}`,
+          sender: 'bot',
+          command: '/stikerlar',
+          title: `Premium Stiker · ${matched?.label || 'Qadam'}`,
+          text: `${matched?.label || 'Premium'} stikeri oflayn oynaga qo‘shildi (internet ulanganda Telegramga ham yuboriladi).`,
+          stickerPath: matched?.src || STICKER_WELCOME_IMAGE,
+          sentLive: false,
+          timestamp: new Date().toLocaleTimeString('uz-UZ', {
+            hour: '2-digit',
+            minute: '2-digit',
+          }),
+        },
+      ]);
+      showToast(`${matched?.label || 'Premium'} stikeri oflayn oynaga joylandi`);
+    }
   };
 
   const openAuthModal = (purpose: 'login' | 'link') => {
@@ -611,11 +993,15 @@ export default function App() {
           studentName={studentName}
           studentGroup={effectiveGroupName}
           telegramUsername={telegramSession?.username}
+          profileLinked={Boolean(telegramSession?.profileLinked)}
           schedules={schedules}
           homeworks={homeworks}
           exams={exams}
           grades={grades}
           leaderboard={leaderboard}
+          notes={notes}
+          flashcards={flashcards}
+          focusSessions={focusSessions}
           currentUserId={currentUserId}
           currentXp={currentXp}
           currentGpa={currentGpa}
@@ -631,7 +1017,15 @@ export default function App() {
           onSendExamToTelegram={handleSendExamToTelegram}
           onAddGrade={handleAddGrade}
           onDeleteGrade={handleDeleteGrade}
+          onAddNote={handleAddNote}
+          onDeleteNote={handleDeleteNote}
+          onAddFlashcard={handleAddFlashcard}
+          onToggleFlashcardMastered={handleToggleFlashcardMastered}
+          onDeleteFlashcard={handleDeleteFlashcard}
+          onCompleteFocusSession={handleCompleteFocusSession}
+          onSendStickerToTelegram={handleSendStickerToTelegram}
           onOpenAuth={() => openAuthModal('login')}
+          onOpenLinkProfile={() => openAuthModal('link')}
         />
         {authModalOpen && (
           <TelegramAuthModal
@@ -645,123 +1039,189 @@ export default function App() {
             onAppendBotMessage={(msg) => setBotMessages((prev) => [...prev, msg])}
           />
         )}
+        <AnimatePresence>
+          {tourOpen && (
+            <OnboardingTourModal
+              open={tourOpen}
+              onFinish={closeOnboardingTour}
+              onFocusStepTarget={() => {}}
+              onJumpToSection={(target) => {
+                if (target === 'link') openAuthModal('link');
+                else if (target === 'bot') {
+                  setMiniAppOpen(false);
+                  setSurface('bot');
+                  setActiveNavId('bot');
+                }
+              }}
+            />
+          )}
+        </AnimatePresence>
       </div>
     );
   }
 
   const pendingHomeworkCount = homeworks.filter((h) => h.status === 'pending').length;
 
+  const handleProNavSelect = (
+    id: 'home' | 'schedule' | 'tasks' | 'grades' | 'pro' | 'mobile' | 'bot'
+  ) => {
+    setActiveNavId(id);
+    if (id === 'mobile') {
+      setSurface('mobile');
+      return;
+    }
+    if (id === 'bot') {
+      setSurface('bot');
+      return;
+    }
+    setSurface('web');
+    if (id === 'home') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    const anchorMap: Record<string, string> = {
+      schedule: 'jadval-bolimi',
+      tasks: 'vazifalar-bolimi',
+      grades: 'reyting',
+      pro: 'pro-boyqush-bolimi',
+    };
+    const targetId = anchorMap[id];
+    if (targetId) {
+      setTimeout(() => {
+        document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60);
+    }
+  };
+
   return (
-    <div className="min-h-screen liquid-canvas text-slate-900 dark:text-slate-100">
-      {/* Strict 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-30 liquid-glass border-b border-white/60 dark:border-white/10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-8">
-          {/* Zone 1: Single-line Brand Wordmark */}
-          <a
-            href="#top"
-            onClick={(e) => {
-              e.preventDefault();
-              setSurface('web');
-            }}
-            className="font-display text-xl font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0"
-          >
-            Qadam
-          </a>
+    <div className="min-h-screen liquid-canvas text-slate-900 dark:text-slate-100 relative overflow-x-clip">
+      {/* Subtle Ambient Floating Glass Orbs (Living Background) */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 overflow-hidden z-0"
+      >
+        <div className="animate-orb-drift absolute -top-24 -left-20 w-[340px] h-[340px] rounded-full bg-sky-300/25 dark:bg-blue-600/15 blur-3xl" />
+        <div
+          className="animate-orb-drift absolute top-[38%] -right-24 w-[320px] h-[320px] rounded-full bg-indigo-300/20 dark:bg-cyan-500/10 blur-3xl"
+          style={{ animationDelay: '-6s' }}
+        />
+      </div>
 
-          {/* Zone 2: 5 concise single-line text nav links */}
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-300">
-            <button
-              type="button"
-              onClick={() => setSurface('web')}
-              className={`hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                surface === 'web'
-                  ? 'text-blue-600 dark:text-blue-400 underline underline-offset-8 decoration-2'
-                  : ''
-              }`}
-            >
-              Sayt
-            </button>
-            <button
-              type="button"
-              onClick={() => setSurface('mobile')}
-              className={`hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                surface === 'mobile'
-                  ? 'text-blue-600 dark:text-blue-400 underline underline-offset-8 decoration-2'
-                  : ''
-              }`}
-            >
-              Mobil ilova
-            </button>
-            <button
-              type="button"
-              onClick={() => setSurface('bot')}
-              className={`hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                surface === 'bot'
-                  ? 'text-blue-600 dark:text-blue-400 underline underline-offset-8 decoration-2'
-                  : ''
-              }`}
-            >
-              Telegram Bot
-            </button>
+      {/* Pro Sky Header + Smooth Sliding Pill Tab Bar */}
+      <header className="sticky top-0 z-30 pro-header-sky border-b border-white/70 dark:border-white/10">
+        <div className="max-w-7xl mx-auto px-4 sm:px-8 pt-3 pb-2.5 space-y-2.5">
+          <div className="flex items-center justify-between gap-4">
+            {/* Brand Wordmark + Square Pro Icon */}
             <a
-              href="#reyting"
-              onClick={() => setSurface('web')}
-              className="hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
+              href="#top"
+              onClick={(e) => {
+                e.preventDefault();
+                handleProNavSelect('home');
+              }}
+              className="flex items-center gap-2.5 whitespace-nowrap shrink-0 group"
             >
-              Reyting
+              <span className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-500 to-blue-700 text-white flex items-center justify-center shadow-md shadow-blue-600/25 pro-btn">
+                <GraduationCap className="w-5 h-5" />
+              </span>
+              <span className="flex flex-col leading-none">
+                <span className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-white">
+                  Qadam
+                </span>
+                <span className="text-[10px] font-medium tracking-wide text-slate-500 dark:text-slate-400">
+                  Talaba Ekotizimi
+                </span>
+              </span>
             </a>
-          </nav>
 
-          {/* Zone 3: Single Primary Action */}
-          <div className="shrink-0">
-            <button
-              type="button"
-              onClick={() => void handleAuthAction()}
-              className="liquid-glass-azure liquid-transition inline-flex items-center gap-2 px-4 py-2 rounded-2xl text-xs font-semibold text-white min-h-[40px] whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {telegramSession || user ? (
-                <>
-                  <LogOut className="w-3.5 h-3.5" />
-                  {telegramSession ? `${telegramSession.username} · Chiqish` : 'Chiqish'}
-                </>
-              ) : (
-                <>
-                  <LogIn className="w-3.5 h-3.5" />
-                  Telegram bilan kirish
-                </>
-              )}
-            </button>
+            {/* Primary Auth CTA */}
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setTourOpen(true)}
+                className="pro-btn inline-flex items-center gap-1.5 px-3 py-2 rounded-2xl text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-800/70 min-h-[40px] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <HelpCircle className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                <span className="hidden sm:inline">Qo‘llanma</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleAuthAction()}
+                className="pro-btn liquid-glass-azure inline-flex items-center gap-2 px-4 py-2 rounded-2xl text-xs font-semibold text-white min-h-[40px] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {telegramSession || user ? (
+                  <>
+                    <LogOut className="w-3.5 h-3.5" />
+                    {telegramSession ? `${telegramSession.username} · Chiqish` : 'Chiqish'}
+                  </>
+                ) : (
+                  <>
+                    <LogIn className="w-3.5 h-3.5" />
+                    Telegram bilan kirish
+                  </>
+                )}
+              </button>
+            </div>
           </div>
+
+          {/* Sliding Pro Tab Strip (AvtoPrava-style white pill + smooth bottom blue underline) */}
+          <nav
+            className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar"
+            aria-label="Asosiy Pro navigatsiya"
+          >
+            {(
+              [
+                ['home', 'Bosh sahifa', Home],
+                ['schedule', 'Dars jadvali', Calendar],
+                ['tasks', 'Vazifalar', BookOpen],
+                ['grades', 'Baholar', GraduationCap],
+                ['pro', 'Boyqush & Pro', Sparkles],
+                ['mobile', 'Mobil ilova', Smartphone],
+                ['bot', 'Telegram Bot', Bot],
+              ] as const
+            ).map(([id, label, Icon]) => {
+              const active =
+                (surface === 'mobile' && id === 'mobile') ||
+                (surface === 'bot' && id === 'bot') ||
+                (surface === 'web' && activeNavId === id);
+
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => handleProNavSelect(id)}
+                  className={`relative px-3.5 py-2 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 min-h-[38px] cursor-pointer liquid-transition ${
+                    active
+                      ? 'text-blue-700 dark:text-blue-300'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="proNavPillBg"
+                      transition={{ type: 'spring', stiffness: 430, damping: 32 }}
+                      className="absolute inset-0 rounded-full bg-white dark:bg-slate-800/95 shadow-sm border border-blue-200/70 dark:border-blue-500/30"
+                    />
+                  )}
+                  {active && (
+                    <motion.span
+                      layoutId="proNavUnderline"
+                      transition={{ type: 'spring', stiffness: 430, damping: 32 }}
+                      className="absolute left-3 right-3 -bottom-0.5 h-[3px] rounded-full bg-blue-600 dark:bg-blue-400"
+                    />
+                  )}
+                  <Icon className="relative z-10 w-3.5 h-3.5 shrink-0" />
+                  <span className="relative z-10">{label}</span>
+                </button>
+              );
+            })}
+          </nav>
         </div>
       </header>
 
-      <main id="top" className="max-w-7xl mx-auto px-4 sm:px-8 py-6 sm:py-10 space-y-10 pb-24">
-        {/* Workspace Toolbar (Mode tabs for mobile + Theme toggle + PWA Install + Seed) */}
+      <main id="top" className="relative z-10 max-w-7xl mx-auto px-4 sm:px-8 py-6 sm:py-10 space-y-10 pb-24">
+        {/* Workspace Toolbar (Account Info + Link + Theme toggle + PWA Install + Seed) */}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 md:hidden">
-            {(
-              [
-                ['web', 'Sayt'],
-                ['mobile', 'Ilova'],
-                ['bot', 'Bot'],
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setSurface(key)}
-                className={`px-3.5 py-2 rounded-2xl text-xs font-semibold whitespace-nowrap shrink-0 min-h-[40px] cursor-pointer ${
-                  surface === key
-                    ? 'liquid-glass-azure text-white'
-                    : 'liquid-glass-subtle text-slate-700 dark:text-slate-200'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          <div className="text-xs text-slate-600 dark:text-slate-300 hidden md:block">
+          <div className="text-xs text-slate-600 dark:text-slate-300">
             {telegramSession ? (
               <span>
                 Hisob:{' '}
@@ -789,7 +1249,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => openAuthModal('link')}
-                className="liquid-btn-emerald inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl text-xs font-semibold min-h-[40px] whitespace-nowrap shrink-0 cursor-pointer"
+                className="pro-btn liquid-btn-emerald inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl text-xs font-semibold min-h-[40px] whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Profilni ulash
               </button>
@@ -798,7 +1258,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => void handleSeedCloudData()}
-                className="liquid-glass-subtle inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl text-xs font-semibold text-blue-700 dark:text-blue-300 min-h-[40px] whitespace-nowrap shrink-0 cursor-pointer"
+                className="pro-btn liquid-glass-subtle inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl text-xs font-semibold text-blue-700 dark:text-blue-300 min-h-[40px] whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Database className="w-3.5 h-3.5" />
                 Namuna jadvalni yuklash
@@ -808,7 +1268,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setDarkMode((v) => !v)}
-              className="liquid-glass-subtle min-h-[40px] min-w-[40px] px-3 rounded-2xl flex items-center justify-center text-slate-700 dark:text-slate-200 cursor-pointer"
+              className="pro-btn liquid-glass-subtle min-h-[40px] min-w-[40px] px-3 rounded-2xl flex items-center justify-center text-slate-700 dark:text-slate-200 cursor-pointer"
               aria-label={darkMode ? 'Yorug‘ rejim' : 'Tungi rejim'}
             >
               {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
@@ -816,157 +1276,225 @@ export default function App() {
           </div>
         </div>
 
-        {/* WEB PLATFORM VIEW */}
-        {surface === 'web' && (
-          <div className="space-y-12">
-            {/* Hero 2-Column Split + Full-Width 4-Col KPI Strip Below */}
-            <section className="space-y-6">
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-                <div className="lg:col-span-7 liquid-glass rounded-[32px] p-6 sm:p-10 flex flex-col justify-between gap-6">
-                  <div className="space-y-4">
-                    <p className="text-xs font-medium text-blue-700 dark:text-blue-300">
-                      Talabalar jadvali · Telegram Bot · Mobil PWA · Reyting
-                    </p>
-                    <h1
-                      className="text-3xl sm:text-5xl font-bold tracking-tight text-slate-900 dark:text-white leading-[1.1]"
-                      style={{ textWrap: 'balance' }}
-                    >
-                      Dars jadvali, vazifalar va imtihonlar bitta shisha ekotizimda
-                    </h1>
-                    <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 max-w-2xl leading-relaxed">
-                      Darslaringizni rejalashtiring, uyga vazifa va imtihon eslatmalarini stikerlar bilan Telegram botingizga yuboring hamda baholaringiz orqali peshqadamlar jadvalida yetakchiga aylaning.
-                    </p>
+        {/* SMOOTH ANIMATED SURFACE SWITCHER */}
+        <AnimatePresence mode="wait">
+          {/* WEB PLATFORM VIEW */}
+          {surface === 'web' && (
+            <motion.div
+              key="surface_web"
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              className="space-y-12"
+            >
+              {/* Hero 2-Column Split + Full-Width 4-Col KPI Strip Below */}
+              <section className="space-y-6">
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+                  <div className="lg:col-span-7 liquid-glass rounded-[32px] p-6 sm:p-10 flex flex-col justify-between gap-6">
+                    <div className="space-y-4">
+                      <p className="text-xs font-medium text-blue-700 dark:text-blue-300">
+                        Talabalar jadvali · Telegram Bot · Mobil PWA · Reyting
+                      </p>
+                      <h1
+                        className="text-3xl sm:text-5xl font-bold tracking-tight text-slate-900 dark:text-white leading-[1.1]"
+                        style={{ textWrap: 'balance' }}
+                      >
+                        Dars jadvali, vazifalar va imtihonlar bitta shisha ekotizimda
+                      </h1>
+                      <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 max-w-2xl leading-relaxed">
+                        Darslaringizni rejalashtiring, uyga vazifa va imtihon eslatmalarini stikerlar bilan Telegram botingizga yuboring hamda baholaringiz orqali peshqadamlar jadvalida yetakchiga aylaning.
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-3 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => handleProNavSelect('bot')}
+                        className="pro-btn liquid-glass-azure inline-flex items-center gap-2 px-6 py-3 rounded-2xl text-sm font-semibold text-white min-h-[48px] whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Bot className="w-4 h-4" />
+                        Telegram Bot (/start)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMiniAppOpen(true)}
+                        className="pro-btn liquid-glass-subtle inline-flex items-center gap-2 px-5 py-3 rounded-2xl text-sm font-semibold text-slate-800 dark:text-slate-100 hover:bg-white/80 dark:hover:bg-slate-800/70 min-h-[48px] whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Sparkles className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                        Bot Appni ochish
+                      </button>
+                    </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-3 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setSurface('bot')}
-                      className="liquid-glass-azure liquid-transition inline-flex items-center gap-2 px-6 py-3 rounded-2xl text-sm font-semibold text-white min-h-[48px] whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      <Bot className="w-4 h-4" />
-                      Telegram Bot (/start)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setMiniAppOpen(true)}
-                      className="liquid-glass-subtle liquid-transition inline-flex items-center gap-2 px-5 py-3 rounded-2xl text-sm font-semibold text-slate-800 dark:text-slate-100 hover:bg-white/80 dark:hover:bg-slate-800/70 min-h-[48px] whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      <Sparkles className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                      Bot Appni ochish
-                    </button>
-                  </div>
+                  <motion.div
+                    whileHover={{ scale: 1.01 }}
+                    transition={{ type: 'spring', stiffness: 280, damping: 24 }}
+                    className="lg:col-span-5 relative rounded-[32px] overflow-hidden liquid-glass min-h-[260px]"
+                  >
+                    {!heroImageError ? (
+                      <img
+                        src={HERO_GLASS_IMAGE}
+                        alt="Foydali Boyqush o‘qituvchi dars jadvali va shaffof kitoblarni ko‘rsatmoqda"
+                        referrerPolicy="no-referrer"
+                        onError={() => setHeroImageError(true)}
+                        className="w-full h-full lg:h-full object-cover object-center animate-soft-breath"
+                      />
+                    ) : (
+                      <div className="w-full h-full bg-gradient-to-br from-sky-200 via-blue-300 to-indigo-400 dark:from-slate-800 dark:to-blue-950" />
+                    )}
+                    <div className="absolute inset-0 bg-gradient-to-t from-slate-950/75 via-slate-950/20 to-transparent flex flex-col justify-end p-6 text-white">
+                      <p className="text-xs font-mono text-sky-200">
+                        iOS 18 Liquid Glass · Sinxronlangan muhit
+                      </p>
+                      <p className="text-lg font-semibold mt-1">
+                        Veb-sayt, Mobil ilova va Telegram Mini App bir xil tezkor interfeysda
+                      </p>
+                    </div>
+                  </motion.div>
                 </div>
 
-                <div className="lg:col-span-5 relative rounded-[32px] overflow-hidden liquid-glass min-h-[260px]">
-                  {!heroImageError ? (
-                    <img
-                      src={HERO_GLASS_IMAGE}
-                      alt="iOS 18 Liquid Glass shaffof shisha to‘lqinlar fon rasmi"
-                      referrerPolicy="no-referrer"
-                      onError={() => setHeroImageError(true)}
-                      className="w-full h-full lg:h-full object-cover"
-                    />
-                  ) : (
-                    <div className="w-full h-full bg-gradient-to-br from-sky-200 via-blue-300 to-indigo-400 dark:from-slate-800 dark:to-blue-950" />
-                  )}
-                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950/75 via-slate-950/20 to-transparent flex flex-col justify-end p-6 text-white">
-                    <p className="text-xs font-mono text-sky-200">
-                      iOS 18 Liquid Glass · Sinxronlangan muhit
-                    </p>
-                    <p className="text-lg font-semibold mt-1">
-                      Veb-sayt, Mobil ilova va Telegram Mini App bir xil tezkor interfeysda
-                    </p>
-                  </div>
+                {/* 4-Column Full-Width KPI Strip Below Hero */}
+                <div id="hero-kpi-card" className="grid grid-cols-2 lg:grid-cols-4 gap-4 scroll-mt-28">
+                  {[
+                    {
+                      label: 'Haftalik darslar',
+                      value: schedules.length,
+                      sub: '6 kunlik jadval',
+                      accent: false,
+                    },
+                    {
+                      label: 'Faol vazifalar',
+                      value: pendingHomeworkCount,
+                      sub: `${completedCount} ta bajarildi`,
+                      accent: false,
+                    },
+                    {
+                      label: 'Yaqin imtihonlar',
+                      value: exams.length,
+                      sub: 'Telegram eslatma tayyor',
+                      accent: false,
+                    },
+                    {
+                      label: 'GPA va Reyting',
+                      value: currentGpa.toFixed(2),
+                      sub: `${currentXp} XP ball`,
+                      accent: true,
+                    },
+                  ].map((kpi) => (
+                    <motion.div
+                      key={kpi.label}
+                      whileHover={{ y: -3 }}
+                      transition={{ type: 'spring', stiffness: 380, damping: 24 }}
+                      className="liquid-glass rounded-3xl p-5 space-y-1 cursor-default"
+                    >
+                      <p className="text-xs text-slate-500 dark:text-slate-400">{kpi.label}</p>
+                      <p className="text-2xl sm:text-3xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
+                        {kpi.value}
+                      </p>
+                      <p
+                        className={`text-xs ${
+                          kpi.accent
+                            ? 'text-blue-600 dark:text-blue-400 font-mono tabular-nums font-medium'
+                            : 'text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {kpi.sub}
+                      </p>
+                    </motion.div>
+                  ))}
+                </div>
+              </section>
+
+              {/* Timetable + Homework & Exams */}
+              <div className="grid grid-cols-1 xl:grid-cols-12 gap-8 items-start">
+                <div id="jadval-bolimi" className="xl:col-span-6 scroll-mt-28">
+                  <ScheduleSection
+                    schedules={schedules}
+                    onAddSchedule={handleAddSchedule}
+                    onImportSchedules={handleImportSchedules}
+                    onDeleteSchedule={handleDeleteSchedule}
+                  />
+                </div>
+                <div id="vazifalar-bolimi" className="xl:col-span-6 scroll-mt-28">
+                  <HomeworkAndExamsSection
+                    homeworks={homeworks}
+                    exams={exams}
+                    onAddHomework={handleAddHomework}
+                    onToggleHomework={handleToggleHomework}
+                    onDeleteHomework={handleDeleteHomework}
+                    onSendHomeworkToTelegram={handleSendHomeworkToTelegram}
+                    onAddExam={handleAddExam}
+                    onDeleteExam={handleDeleteExam}
+                    onSendExamToTelegram={handleSendExamToTelegram}
+                  />
                 </div>
               </div>
 
-              {/* 4-Column Full-Width KPI Strip Below Hero */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="liquid-glass rounded-3xl p-5 space-y-1">
-                  <p className="text-xs text-slate-500 dark:text-slate-400">Haftalik darslar</p>
-                  <p className="text-2xl sm:text-3xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
-                    {schedules.length}
-                  </p>
-                  <p className="text-xs text-slate-600 dark:text-slate-300">6 kunlik jadval</p>
+              {/* Grades & Leaderboard */}
+              <div id="reyting" className="scroll-mt-28">
+                <GradesAndLeaderboardSection
+                  grades={grades}
+                  leaderboard={leaderboard}
+                  currentUserId={currentUserId}
+                  currentUserName={studentName}
+                  currentUserGroup={effectiveGroupName}
+                  currentXp={currentXp}
+                  currentGpa={currentGpa}
+                  completedHomeworksCount={completedCount}
+                  onAddGrade={handleAddGrade}
+                  onDeleteGrade={handleDeleteGrade}
+                />
+              </div>
+
+              {/* Pro Vositalar va Yordamchi Boyqush */}
+              <section id="pro-boyqush-bolimi" className="space-y-4 scroll-mt-28">
+                <div>
+                  <h2 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900 dark:text-white">
+                    Pro Vositalar va Yordamchi Boyqush
+                  </h2>
+                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-0.5">
+                  AI Yordamchi Boyqush bilan tayyorlaning, Pomodoro taymer, konspektlar, fleshkartalar va GPA maqsad kalkulyatoridan foydalaning
+                </p>
+              </div>
+              <div className="grid grid-cols-1 xl:grid-cols-12 gap-8 items-start">
+                <div className="xl:col-span-5">
+                  <OwlAssistantPanel
+                    studentName={studentName}
+                    studentGroup={effectiveGroupName}
+                    currentGpa={currentGpa}
+                    currentXp={currentXp}
+                    schedules={schedules}
+                    homeworks={homeworks}
+                    exams={exams}
+                    grades={grades}
+                  />
                 </div>
-                <div className="liquid-glass rounded-3xl p-5 space-y-1">
-                  <p className="text-xs text-slate-500 dark:text-slate-400">Faol vazifalar</p>
-                  <p className="text-2xl sm:text-3xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
-                    {pendingHomeworkCount}
-                  </p>
-                  <p className="text-xs text-slate-600 dark:text-slate-300">
-                    {completedCount} ta bajarildi
-                  </p>
-                </div>
-                <div className="liquid-glass rounded-3xl p-5 space-y-1">
-                  <p className="text-xs text-slate-500 dark:text-slate-400">Yaqin imtihonlar</p>
-                  <p className="text-2xl sm:text-3xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
-                    {exams.length}
-                  </p>
-                  <p className="text-xs text-slate-600 dark:text-slate-300">Telegram eslatma tayyor</p>
-                </div>
-                <div className="liquid-glass rounded-3xl p-5 space-y-1">
-                  <p className="text-xs text-slate-500 dark:text-slate-400">GPA va Reyting</p>
-                  <p className="text-2xl sm:text-3xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
-                    {currentGpa.toFixed(2)}
-                  </p>
-                  <p className="text-xs text-blue-600 dark:text-blue-400 font-mono tabular-nums font-medium">
-                    {currentXp} XP ball
-                  </p>
+                <div className="xl:col-span-7">
+                  <ProToolsSection
+                    notes={notes}
+                    flashcards={flashcards}
+                    currentGpa={currentGpa}
+                    focusSessions={focusSessions}
+                    onAddNote={handleAddNote}
+                    onDeleteNote={handleDeleteNote}
+                    onAddFlashcard={handleAddFlashcard}
+                    onToggleFlashcardMastered={handleToggleFlashcardMastered}
+                    onDeleteFlashcard={handleDeleteFlashcard}
+                    onCompleteFocusSession={handleCompleteFocusSession}
+                  />
                 </div>
               </div>
             </section>
 
-            {/* Timetable + Homework & Exams */}
-            <div className="grid grid-cols-1 xl:grid-cols-12 gap-8 items-start">
-              <div className="xl:col-span-6">
-                <ScheduleSection
-                  schedules={schedules}
-                  onAddSchedule={handleAddSchedule}
-                  onImportSchedules={handleImportSchedules}
-                  onDeleteSchedule={handleDeleteSchedule}
-                />
-              </div>
-              <div className="xl:col-span-6">
-                <HomeworkAndExamsSection
-                  homeworks={homeworks}
-                  exams={exams}
-                  onAddHomework={handleAddHomework}
-                  onToggleHomework={handleToggleHomework}
-                  onDeleteHomework={handleDeleteHomework}
-                  onSendHomeworkToTelegram={handleSendHomeworkToTelegram}
-                  onAddExam={handleAddExam}
-                  onDeleteExam={handleDeleteExam}
-                  onSendExamToTelegram={handleSendExamToTelegram}
-                />
-              </div>
-            </div>
-
-            {/* Grades & Leaderboard */}
-            <div id="reyting" className="scroll-mt-24">
-              <GradesAndLeaderboardSection
-                grades={grades}
-                leaderboard={leaderboard}
-                currentUserId={currentUserId}
-                currentUserName={studentName}
-                currentUserGroup={effectiveGroupName}
-                currentXp={currentXp}
-                currentGpa={currentGpa}
-                completedHomeworksCount={completedCount}
-                onAddGrade={handleAddGrade}
-                onDeleteGrade={handleDeleteGrade}
-              />
-            </div>
-
             {/* Embedded Telegram Bot Studio */}
-            <section className="space-y-4">
+            <section id="telegram-bot-bolimi" className="space-y-4 scroll-mt-28">
               <div>
                 <h2 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900 dark:text-white">
-                  Ulangan Telegram Bot, Xavfsizlik va Oynali Menyu
+                  Ulangan Telegram Bot, Xavfsizlik va 15 ta Premium Stiker
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-0.5">
-                  /start buyrug‘ini bosing, profilni 6/8 xonali kod bilan ulang hamda link, QR kod va fayllarni tekshiring
+                  /start yoki /profil buyrug‘ini bosing, botning o‘zida telefon raqam + kod + 2FA orqali profilingizni ulang va 15 ta stiker yuboring
                 </p>
               </div>
               <TelegramBotStudio
@@ -984,65 +1512,96 @@ export default function App() {
                 onAppendMessage={(msg) => setBotMessages((prev) => [...prev, msg])}
                 onOpenMiniApp={() => setMiniAppOpen(true)}
                 onOpenAuthModal={openAuthModal}
+                onSessionConnected={handleTelegramAuthenticated}
                 telegramChatId={telegramChatId}
                 onChangeTelegramChatId={setTelegramChatId}
               />
             </section>
-          </div>
+          </motion.div>
         )}
 
         {/* MOBILE APP VIEW */}
         {surface === 'mobile' && (
-          <MobileAndMiniAppShell
-            variant="mobile"
-            studentName={studentName}
-            studentGroup={effectiveGroupName}
-            telegramUsername={telegramSession?.username}
-            schedules={schedules}
-            homeworks={homeworks}
-            exams={exams}
-            grades={grades}
-            leaderboard={leaderboard}
-            currentUserId={currentUserId}
-            currentXp={currentXp}
-            currentGpa={currentGpa}
-            onAddSchedule={handleAddSchedule}
-            onImportSchedules={handleImportSchedules}
-            onDeleteSchedule={handleDeleteSchedule}
-            onAddHomework={handleAddHomework}
-            onToggleHomework={handleToggleHomework}
-            onDeleteHomework={handleDeleteHomework}
-            onSendHomeworkToTelegram={handleSendHomeworkToTelegram}
-            onAddExam={handleAddExam}
-            onDeleteExam={handleDeleteExam}
-            onSendExamToTelegram={handleSendExamToTelegram}
-            onAddGrade={handleAddGrade}
-            onDeleteGrade={handleDeleteGrade}
-            onOpenAuth={() => openAuthModal('login')}
-          />
+          <motion.div
+            key="surface_mobile"
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+          >
+            <MobileAndMiniAppShell
+              variant="mobile"
+              studentName={studentName}
+              studentGroup={effectiveGroupName}
+              telegramUsername={telegramSession?.username}
+              profileLinked={Boolean(telegramSession?.profileLinked)}
+              schedules={schedules}
+              homeworks={homeworks}
+              exams={exams}
+              grades={grades}
+              leaderboard={leaderboard}
+              notes={notes}
+              flashcards={flashcards}
+              focusSessions={focusSessions}
+              currentUserId={currentUserId}
+              currentXp={currentXp}
+              currentGpa={currentGpa}
+              onAddSchedule={handleAddSchedule}
+              onImportSchedules={handleImportSchedules}
+              onDeleteSchedule={handleDeleteSchedule}
+              onAddHomework={handleAddHomework}
+              onToggleHomework={handleToggleHomework}
+              onDeleteHomework={handleDeleteHomework}
+              onSendHomeworkToTelegram={handleSendHomeworkToTelegram}
+              onAddExam={handleAddExam}
+              onDeleteExam={handleDeleteExam}
+              onSendExamToTelegram={handleSendExamToTelegram}
+              onAddGrade={handleAddGrade}
+              onDeleteGrade={handleDeleteGrade}
+              onAddNote={handleAddNote}
+              onDeleteNote={handleDeleteNote}
+              onAddFlashcard={handleAddFlashcard}
+              onToggleFlashcardMastered={handleToggleFlashcardMastered}
+              onDeleteFlashcard={handleDeleteFlashcard}
+              onCompleteFocusSession={handleCompleteFocusSession}
+              onSendStickerToTelegram={handleSendStickerToTelegram}
+              onOpenAuth={() => openAuthModal('login')}
+              onOpenLinkProfile={() => openAuthModal('link')}
+            />
+          </motion.div>
         )}
 
         {/* TELEGRAM BOT FULL STUDIO VIEW */}
         {surface === 'bot' && (
-          <TelegramBotStudio
-            studentName={studentName}
-            studentGroup={effectiveGroupName}
-            telegramSession={telegramSession}
-            schedules={schedules}
-            homeworks={homeworks}
-            exams={exams}
-            grades={grades}
-            leaderboard={leaderboard}
-            currentXp={currentXp}
-            currentGpa={currentGpa}
-            messages={botMessages}
-            onAppendMessage={(msg) => setBotMessages((prev) => [...prev, msg])}
-            onOpenMiniApp={() => setMiniAppOpen(true)}
-            onOpenAuthModal={openAuthModal}
-            telegramChatId={telegramChatId}
-            onChangeTelegramChatId={setTelegramChatId}
-          />
+          <motion.div
+            key="surface_bot"
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+          >
+            <TelegramBotStudio
+              studentName={studentName}
+              studentGroup={effectiveGroupName}
+              telegramSession={telegramSession}
+              schedules={schedules}
+              homeworks={homeworks}
+              exams={exams}
+              grades={grades}
+              leaderboard={leaderboard}
+              currentXp={currentXp}
+              currentGpa={currentGpa}
+              messages={botMessages}
+              onAppendMessage={(msg) => setBotMessages((prev) => [...prev, msg])}
+              onOpenMiniApp={() => setMiniAppOpen(true)}
+              onOpenAuthModal={openAuthModal}
+              onSessionConnected={handleTelegramAuthenticated}
+              telegramChatId={telegramChatId}
+              onChangeTelegramChatId={setTelegramChatId}
+            />
+          </motion.div>
         )}
+        </AnimatePresence>
       </main>
 
       {/* Mini App Overlay Modal */}
@@ -1052,11 +1611,15 @@ export default function App() {
           studentName={studentName}
           studentGroup={effectiveGroupName}
           telegramUsername={telegramSession?.username}
+          profileLinked={Boolean(telegramSession?.profileLinked)}
           schedules={schedules}
           homeworks={homeworks}
           exams={exams}
           grades={grades}
           leaderboard={leaderboard}
+          notes={notes}
+          flashcards={flashcards}
+          focusSessions={focusSessions}
           currentUserId={currentUserId}
           currentXp={currentXp}
           currentGpa={currentGpa}
@@ -1072,7 +1635,15 @@ export default function App() {
           onSendExamToTelegram={handleSendExamToTelegram}
           onAddGrade={handleAddGrade}
           onDeleteGrade={handleDeleteGrade}
+          onAddNote={handleAddNote}
+          onDeleteNote={handleDeleteNote}
+          onAddFlashcard={handleAddFlashcard}
+          onToggleFlashcardMastered={handleToggleFlashcardMastered}
+          onDeleteFlashcard={handleDeleteFlashcard}
+          onCompleteFocusSession={handleCompleteFocusSession}
+          onSendStickerToTelegram={handleSendStickerToTelegram}
           onOpenAuth={() => openAuthModal('login')}
+          onOpenLinkProfile={() => openAuthModal('link')}
           onCloseFullScreen={() => setMiniAppOpen(false)}
         />
       )}
@@ -1091,15 +1662,38 @@ export default function App() {
         />
       )}
 
+      {/* First-open Interactive Onboarding Tour */}
+      <AnimatePresence>
+        {tourOpen && (
+          <OnboardingTourModal
+            open={tourOpen}
+            onFinish={closeOnboardingTour}
+            onFocusStepTarget={handleFocusTourTarget}
+            onJumpToSection={(target) => {
+              if (target === 'link') openAuthModal('link');
+              else if (target === 'bot') handleProNavSelect('bot');
+              else if (target === 'mobile') handleProNavSelect('mobile');
+              else handleProNavSelect('home');
+            }}
+          />
+        )}
+      </AnimatePresence>
+
       {/* Subtle Toast */}
-      {toast && (
-        <div
-          role="status"
-          className="fixed bottom-6 right-6 z-50 liquid-glass px-4 py-3 rounded-2xl text-xs font-semibold text-slate-900 dark:text-white shadow-xl"
-        >
-          {toast}
-        </div>
-      )}
+      <AnimatePresence>
+        {toast && (
+          <motion.div
+            initial={{ opacity: 0, y: 16, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 12, scale: 0.96 }}
+            transition={{ duration: 0.2 }}
+            role="status"
+            className="fixed bottom-6 right-6 z-50 liquid-glass px-4 py-3 rounded-2xl text-xs font-semibold text-slate-900 dark:text-white shadow-xl"
+          >
+            {toast}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <OfflineIndicator />
 

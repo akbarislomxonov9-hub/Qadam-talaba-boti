@@ -160,7 +160,7 @@ service cloud.firestore {
     // 2. Public Student Leaderboard (Zero PII, Explicitly Evaluated List)
     match /leaderboard/{userId} {
       allow get: if isValidId(userId) && existing().isPublic == true;
-      allow list: if existing().isPublic == true && existing().xp is number;
+      allow list: if existing().isPublic == true;
       allow create: if isValidId(userId)
         && isOwner(userId)
         && isValidLeaderboardEntry(incoming(), userId);

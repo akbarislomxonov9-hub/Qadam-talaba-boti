@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import jpeg from 'jpeg-js';
 import jsQR from 'jsqr';
 import { PNG } from 'pngjs';
@@ -31,17 +33,36 @@ interface ActiveUserbotSession {
   client: TelegramClient;
   session: TelegramSessionProfile;
   monitoredCount: number;
+  guardPaused: boolean;
+  connectedAt: string;
+}
+
+interface PersistedUserbotRecord {
+  id: string;
+  encryptedSession: string;
+  session: TelegramSessionProfile;
+  guardPaused?: boolean;
+  updatedAt: string;
+}
+
+export interface IncomingMediaAttachment {
+  kind: 'photo' | 'video' | 'audio' | 'voice' | 'document';
+  buffer: Buffer;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
 }
 
 export interface AutoBotAlertEvent {
   post: BotPostPayload;
   report: SecurityScanReport | null;
+  media?: IncomingMediaAttachment;
   senderGuard: {
     fullName: string;
     telegramId: string;
     username?: string;
     phone?: string;
-    contentType: 'matn' | 'rasm' | 'video' | 'fayl' | 'qr';
+    contentType: 'matn' | 'rasm' | 'video' | 'audio' | 'fayl' | 'qr';
     previewText?: string;
     fileName?: string;
   };
@@ -49,8 +70,62 @@ export interface AutoBotAlertEvent {
 }
 
 const PHONE_E164_REGEX = /^\+\d{9,15}$/;
+const SESSIONS_STORE_PATH = path.resolve(process.cwd(), '.qadam-userbot-sessions.json');
+const SECRET_KEY_PATH = path.resolve(process.cwd(), '.qadam-secret.key');
+
 const pendingAuths = new Map<string, PendingUserbotAuth>();
 const activeUserbots = new Map<string, ActiveUserbotSession>();
+const seenMessageKeys = new Map<string, number>();
+
+function getStableEncryptionKey(): Buffer {
+  const envSecret =
+    process.env.SESSION_SECRET?.trim() ||
+    process.env.TELEGRAM_API_HASH?.trim() ||
+    '';
+  if (envSecret.length >= 16) {
+    return crypto.createHash('sha256').update(`qadam_ub:${envSecret}`).digest();
+  }
+  try {
+    if (fs.existsSync(SECRET_KEY_PATH)) {
+      const hex = fs.readFileSync(SECRET_KEY_PATH, 'utf8').trim();
+      if (/^[a-f0-9]{64}$/i.test(hex)) {
+        return Buffer.from(hex, 'hex');
+      }
+    }
+    const generated = crypto.randomBytes(32);
+    fs.writeFileSync(SECRET_KEY_PATH, generated.toString('hex'), { mode: 0o600 });
+    return generated;
+  } catch {
+    return crypto.createHash('sha256').update('qadam_fallback_local_key_v1').digest();
+  }
+}
+
+function encryptStringSession(plain: string): string {
+  const key = getStableEncryptionKey();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString('hex')}.${tag.toString('hex')}.${encrypted.toString('hex')}`;
+}
+
+function decryptStringSession(payload: string): string | null {
+  try {
+    const parts = payload.split('.');
+    if (parts.length !== 3) return null;
+    const [ivHex, tagHex, dataHex] = parts;
+    const key = getStableEncryptionKey();
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(ivHex, 'hex'));
+    decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+    const decrypted = Buffer.concat([
+      decipher.update(Buffer.from(dataHex, 'hex')),
+      decipher.final(),
+    ]);
+    return decrypted.toString('utf8');
+  } catch {
+    return null;
+  }
+}
 
 function getApiCredentials(): { apiId: number; apiHash: string } {
   const rawId = process.env.TELEGRAM_API_ID || process.env.API_ID || '';
@@ -113,21 +188,206 @@ function cleanupStaleChallenges(): void {
   }
 }
 
+function markSeenMessageKey(key: string): boolean {
+  const now = Date.now();
+  // Prune old entries periodically
+  if (seenMessageKeys.size > 1500) {
+    const expiry = now - 10 * 60 * 1000;
+    for (const [k, ts] of seenMessageKeys.entries()) {
+      if (ts < expiry) seenMessageKeys.delete(k);
+    }
+  }
+  const existing = seenMessageKeys.get(key);
+  if (existing && now - existing < 10 * 60 * 1000) {
+    return false; // Already processed
+  }
+  seenMessageKeys.set(key, now);
+  return true;
+}
+
+async function withTimeout<T>(promise: Promise<T>, ms: number, errorMessage: string): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) => setTimeout(() => reject(new Error(errorMessage)), ms)),
+  ]);
+}
+
 export class UserbotManager {
   private onAlertCallback: (alert: AutoBotAlertEvent) => Promise<void> | void;
+  private ignoredBotUsernames = new Set<string>(['qadamtalaba_bot', 'qadamtalababot', 'botfather']);
+  private ignoredBotIds = new Set<string>(['777000', '42777']);
 
   constructor(onAlert: (alert: AutoBotAlertEvent) => Promise<void> | void) {
     this.onAlertCallback = onAlert;
+    this.startKeepAliveLoop();
+  }
+
+  private startKeepAliveLoop(): void {
+    const timer = setInterval(() => {
+      for (const rec of activeUserbots.values()) {
+        if (!rec.client.connected) {
+          void withTimeout(rec.client.connect(), 12000, 'Reconnect timeout').catch(() => null);
+        }
+      }
+    }, 90000);
+    timer.unref?.();
+  }
+
+  public setBotIdentity(botUsername?: string | null, botId?: string | null): void {
+    if (botUsername) {
+      this.ignoredBotUsernames.add(botUsername.replace(/^@+/, '').toLowerCase());
+    }
+    if (botId) {
+      this.ignoredBotIds.add(String(botId));
+    }
   }
 
   public getStatus(userId?: string) {
     const active = userId ? activeUserbots.get(userId) : undefined;
+    let totalMonitored = 0;
+    for (const rec of activeUserbots.values()) {
+      totalMonitored += rec.monitoredCount;
+    }
     return {
       configured: isUserbotConfigured(),
       connected: Boolean(active),
+      guardPaused: active?.guardPaused ?? false,
       activeSessionsCount: activeUserbots.size,
-      monitoredMessagesCount: active?.monitoredCount ?? 0,
+      monitoredMessagesCount: active?.monitoredCount ?? totalMonitored,
+      offlineReady: activeUserbots.size > 0,
     };
+  }
+
+  public getGuardSummaryForTelegram(telegramId?: string): {
+    totalActiveProfiles: number;
+    isLinkedForChat: boolean;
+    guardPaused: boolean;
+    monitoredCount: number;
+  } {
+    let isLinkedForChat = false;
+    let guardPaused = false;
+    let monitoredCount = 0;
+    for (const rec of activeUserbots.values()) {
+      monitoredCount += rec.monitoredCount;
+      if (telegramId && rec.session.telegramId === telegramId) {
+        isLinkedForChat = true;
+        guardPaused = rec.guardPaused;
+      }
+    }
+    return {
+      totalActiveProfiles: activeUserbots.size,
+      isLinkedForChat,
+      guardPaused,
+      monitoredCount,
+    };
+  }
+
+  public setGuardPausedByTelegramId(telegramId: string, paused: boolean): boolean {
+    let changed = false;
+    for (const rec of activeUserbots.values()) {
+      if (rec.session.telegramId === telegramId) {
+        rec.guardPaused = paused;
+        changed = true;
+      }
+    }
+    if (changed) this.saveSessionsToDisk();
+    return changed;
+  }
+
+  private loadPersistedRecords(): PersistedUserbotRecord[] {
+    try {
+      if (!fs.existsSync(SESSIONS_STORE_PATH)) return [];
+      const raw = JSON.parse(fs.readFileSync(SESSIONS_STORE_PATH, 'utf8'));
+      return Array.isArray(raw) ? (raw as PersistedUserbotRecord[]) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private saveSessionsToDisk(): void {
+    try {
+      const records: PersistedUserbotRecord[] = [];
+      for (const rec of activeUserbots.values()) {
+        const sessionStr = String((rec.client.session as StringSession)?.save?.() || '');
+        if (!sessionStr) continue;
+        records.push({
+          id: rec.session.id,
+          encryptedSession: encryptStringSession(sessionStr),
+          session: rec.session,
+          guardPaused: rec.guardPaused,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+      fs.writeFileSync(SESSIONS_STORE_PATH, JSON.stringify(records, null, 2), {
+        encoding: 'utf8',
+        mode: 0o600,
+      });
+    } catch {
+      // Non-fatal persistence error
+    }
+  }
+
+  public async restoreSavedSessions(): Promise<number> {
+    if (!isUserbotConfigured()) return 0;
+    const records = this.loadPersistedRecords();
+    if (records.length === 0) return 0;
+
+    let restored = 0;
+    const { apiId, apiHash } = getApiCredentials();
+
+    for (const rec of records) {
+      const plainSession = decryptStringSession(rec.encryptedSession);
+      if (!plainSession) continue;
+
+      try {
+        const client = new TelegramClient(new StringSession(plainSession), apiId, apiHash, {
+          connectionRetries: 5,
+          autoReconnect: true,
+          retryDelay: 2000,
+        });
+        client.setLogLevel('none' as any);
+        await withTimeout(client.connect(), 18000, 'Session reconnect timeout');
+        const authorized = await withTimeout(
+          client.isUserAuthorized(),
+          10000,
+          'Auth check timeout'
+        );
+        if (!authorized) {
+          await client.disconnect().catch(() => null);
+          continue;
+        }
+
+        await this.disconnectMatchingSessions(rec.session.telegramId, rec.session.phone);
+        this.attachIncomingMessageGuard(client, rec.session);
+        activeUserbots.set(rec.session.id, {
+          client,
+          session: rec.session,
+          monitoredCount: 0,
+          guardPaused: Boolean(rec.guardPaused),
+          connectedAt: new Date().toISOString(),
+        });
+        restored += 1;
+      } catch {
+        // Skip broken session without blocking startup
+      }
+    }
+
+    if (restored > 0) {
+      this.saveSessionsToDisk();
+    }
+    return restored;
+  }
+
+  private async disconnectMatchingSessions(telegramId?: string, phone?: string): Promise<void> {
+    for (const [key, rec] of activeUserbots.entries()) {
+      if (
+        (telegramId && rec.session.telegramId === telegramId) ||
+        (phone && rec.session.phone === phone)
+      ) {
+        activeUserbots.delete(key);
+        await rec.client.disconnect().catch(() => null);
+      }
+    }
   }
 
   public async sendPhoneCode(params: {
@@ -143,13 +403,23 @@ export class UserbotManager {
     }
 
     const client = new TelegramClient(new StringSession(''), apiId, apiHash, {
-      connectionRetries: 3,
+      connectionRetries: 4,
+      autoReconnect: true,
+      retryDelay: 1500,
     });
     client.setLogLevel('none' as any);
-    await client.connect();
 
     try {
-      const sent = await client.sendCode({ apiId, apiHash }, phone);
+      await withTimeout(
+        client.connect(),
+        18000,
+        'Telegram serveriga ulanish vaqti tugadi. Qaytadan urinib ko‘ring.'
+      );
+      const sent = await withTimeout(
+        client.sendCode({ apiId, apiHash }, phone),
+        18000,
+        'Telegram kod yuborish javobi kechikdi. Qaytadan urining.'
+      );
       const challengeId = crypto.randomUUID();
       pendingAuths.set(challengeId, {
         client,
@@ -180,7 +450,7 @@ export class UserbotManager {
       if (msg.includes('PHONE_NUMBER_FLOOD') || msg.includes('FLOOD_WAIT')) {
         throw new Error('Telegramga juda ko‘p urinish bo‘ldi. Biroz kutib qayta urining.');
       }
-      throw new Error(`Telegram kod yuborishda xatolik: ${msg}`);
+      throw new Error(msg.startsWith('Telegram') ? msg : `Telegram kod yuborishda xatolik: ${msg}`);
     }
   }
 
@@ -196,11 +466,15 @@ export class UserbotManager {
     }
 
     try {
-      const resent = await pending.client.invoke(
-        new Api.auth.ResendCode({
-          phoneNumber: pending.phone,
-          phoneCodeHash: pending.phoneCodeHash,
-        })
+      const resent = await withTimeout(
+        pending.client.invoke(
+          new Api.auth.ResendCode({
+            phoneNumber: pending.phone,
+            phoneCodeHash: pending.phoneCodeHash,
+          })
+        ),
+        15000,
+        'Kodni qayta yuborish vaqti tugadi.'
       );
       if ('phoneCodeHash' in resent && typeof resent.phoneCodeHash === 'string' && resent.phoneCodeHash) {
         pending.phoneCodeHash = resent.phoneCodeHash;
@@ -244,12 +518,16 @@ export class UserbotManager {
     }
 
     try {
-      await pending.client.invoke(
-        new Api.auth.SignIn({
-          phoneNumber: pending.phone,
-          phoneCodeHash: pending.phoneCodeHash,
-          phoneCode: cleanCode,
-        })
+      await withTimeout(
+        pending.client.invoke(
+          new Api.auth.SignIn({
+            phoneNumber: pending.phone,
+            phoneCodeHash: pending.phoneCodeHash,
+            phoneCode: cleanCode,
+          })
+        ),
+        18000,
+        'Telegram javobi kechikdi. Qaytadan urining.'
       );
       return await this.finalizeConnectedClient(challengeId, pending);
     } catch (error: any) {
@@ -257,7 +535,11 @@ export class UserbotManager {
       if (errText.includes('SESSION_PASSWORD_NEEDED')) {
         let hint = '';
         try {
-          const pwdInfo = await pending.client.invoke(new Api.account.GetPassword());
+          const pwdInfo = await withTimeout(
+            pending.client.invoke(new Api.account.GetPassword()),
+            10000,
+            '2FA info timeout'
+          );
           hint = typeof pwdInfo?.hint === 'string' ? pwdInfo.hint : '';
         } catch {
           hint = '';
@@ -296,14 +578,18 @@ export class UserbotManager {
 
     const { apiId, apiHash } = getApiCredentials();
     try {
-      await pending.client.signInWithPassword(
-        { apiId, apiHash },
-        {
-          password: async () => password,
-          onError: async (err) => {
-            throw err;
-          },
-        }
+      await withTimeout(
+        pending.client.signInWithPassword(
+          { apiId, apiHash },
+          {
+            password: async () => password,
+            onError: async (err) => {
+              throw err;
+            },
+          }
+        ),
+        18000,
+        '2-bosqichli parol tekshiruvi kechikdi. Qaytadan urining.'
       );
       return await this.finalizeConnectedClient(challengeId, pending);
     } catch (error: any) {
@@ -339,17 +625,19 @@ export class UserbotManager {
       codeLength: 6,
     };
 
-    const existing = activeUserbots.get(session.id);
-    if (existing) {
-      await existing.client.disconnect().catch(() => null);
-    }
+    // Disconnect ALL existing userbot connections for this user/phone so there are NEVER duplicate listeners
+    await this.disconnectMatchingSessions(session.telegramId, session.phone);
 
     this.attachIncomingMessageGuard(pending.client, session);
     activeUserbots.set(session.id, {
       client: pending.client,
       session,
       monitoredCount: 0,
+      guardPaused: false,
+      connectedAt: new Date().toISOString(),
     });
+
+    this.saveSessionsToDisk();
 
     const token = signSessionToken(session);
     return {
@@ -366,23 +654,59 @@ export class UserbotManager {
     client.addEventHandler(async (event: NewMessageEvent) => {
       try {
         const msg = event.message;
-        if (!msg || msg.out) return; // Only monitor incoming messages from others
+        if (!msg || msg.out || msg.action) return;
+
+        // Ignore large broadcast channels so only personal DMs & real group messages are alerted
+        if (event.isChannel && !event.isGroup) return;
 
         const activeRec = activeUserbots.get(session.id);
-        if (activeRec) activeRec.monitoredCount += 1;
+        if (!activeRec || activeRec.guardPaused) return;
+
+        const chatIdStr = String(msg.chatId || msg.senderId || 'chat');
+        const msgIdStr = String(msg.id || '');
+        if (!msgIdStr) return;
+
+        // 1. Strict deduplication by (ownerId, chatId, messageId)
+        const dedupeKey = `${session.telegramId || session.id}:${chatIdStr}:${msgIdStr}`;
+        if (!markSeenMessageKey(dedupeKey)) {
+          return;
+        }
+
+        // 2. Deduplicate multi-photo/video media albums (groupedId) so an album triggers ONE alert
+        if (msg.groupedId) {
+          const groupKey = `${session.telegramId || session.id}:${chatIdStr}:grp:${String(msg.groupedId)}`;
+          if (!markSeenMessageKey(groupKey)) {
+            return;
+          }
+        }
 
         let senderEntity: any = null;
         try {
-          senderEntity = await msg.getSender();
+          senderEntity = await withTimeout(msg.getSender(), 4000, 'getSender timeout');
         } catch {
           senderEntity = null;
         }
+
+        const telegramId = String(senderEntity?.id || msg.senderId || msg.chatId || '—');
+        const rawUsername = senderEntity?.username ? String(senderEntity.username).toLowerCase() : '';
+
+        // 3. CRITICAL ANTI-LOOP FILTER:
+        // Never alert on messages from @QadamTalabaBot, ANY other bot, Telegram 777000, or self!
+        if (
+          senderEntity?.bot === true ||
+          this.ignoredBotIds.has(telegramId) ||
+          (rawUsername && this.ignoredBotUsernames.has(rawUsername)) ||
+          (session.telegramId && telegramId === session.telegramId)
+        ) {
+          return;
+        }
+
+        activeRec.monitoredCount += 1;
 
         const fullName =
           [senderEntity?.firstName, senderEntity?.lastName].filter(Boolean).join(' ').trim() ||
           senderEntity?.title ||
           'Noma’lum foydalanuvchi';
-        const telegramId = String(senderEntity?.id || msg.senderId || msg.chatId || '—');
         const username = senderEntity?.username ? `@${senderEntity.username}` : undefined;
         const phone = senderEntity?.phone
           ? `+${String(senderEntity.phone).replace(/^\+/, '')}`
@@ -392,13 +716,31 @@ export class UserbotManager {
         let contentType: AutoBotAlertEvent['senderGuard']['contentType'] = 'matn';
         let fileName: string | undefined;
         let report: SecurityScanReport | null = null;
+        let mediaAttachment: IncomingMediaAttachment | undefined;
+
+        const doc = msg.document as any;
+        const docMime = String(doc?.mimeType || '').toLowerCase();
+        const docSize = Number(doc?.size || 0);
+        const attrName = doc?.attributes?.find((a: any) => a.fileName)?.fileName;
+        const MAX_FORWARD_BYTES = 18_000_000;
 
         if (msg.photo) {
           contentType = 'rasm';
-          fileName = `telegram_photo_${msg.id}.jpg`;
+          fileName = `rasm_${msg.id}.jpg`;
           try {
-            const mediaBuf = (await client.downloadMedia(msg, {})) as Buffer | undefined;
+            const mediaBuf = await withTimeout(
+              client.downloadMedia(msg, {}) as Promise<Buffer | undefined>,
+              12000,
+              'Photo download timeout'
+            );
             if (Buffer.isBuffer(mediaBuf) && mediaBuf.length > 0) {
+              mediaAttachment = {
+                kind: 'photo',
+                buffer: mediaBuf,
+                fileName,
+                mimeType: 'image/jpeg',
+                sizeBytes: mediaBuf.length,
+              };
               const headerHex = mediaBuf.subarray(0, 32).toString('hex').toUpperCase();
               const sha256 = crypto.createHash('sha256').update(mediaBuf).digest('hex');
               const qrPayload = decodeQrFromImageBuffer(mediaBuf);
@@ -418,32 +760,105 @@ export class UserbotManager {
           } catch {
             // Non-fatal download fallback
           }
-        } else if (msg.video) {
+        } else if (msg.video || docMime.startsWith('video/')) {
           contentType = 'video';
-          const doc = msg.document as any;
-          const attrName = doc?.attributes?.find((a: any) => a.fileName)?.fileName;
           const videoName = String(attrName || `video_${msg.id}.mp4`);
+          const videoMime = docMime || 'video/mp4';
           fileName = videoName;
+          let headerHex = '';
+          let sha256: string | undefined;
+          if (docSize <= MAX_FORWARD_BYTES) {
+            try {
+              const mediaBuf = await withTimeout(
+                client.downloadMedia(msg, {}) as Promise<Buffer | undefined>,
+                15000,
+                'Video download timeout'
+              );
+              if (Buffer.isBuffer(mediaBuf) && mediaBuf.length > 0) {
+                headerHex = mediaBuf.subarray(0, 32).toString('hex').toUpperCase();
+                sha256 = crypto.createHash('sha256').update(mediaBuf).digest('hex');
+                mediaAttachment = {
+                  kind: 'video',
+                  buffer: mediaBuf,
+                  fileName: videoName,
+                  mimeType: videoMime,
+                  sizeBytes: mediaBuf.length,
+                };
+              }
+            } catch {
+              // ignore download timeout
+            }
+          }
           report = inspectFileSecurity({
             fileName: videoName,
-            mimeType: String(doc?.mimeType || 'video/mp4'),
-            sizeBytes: Number(doc?.size || 0),
-            headerHex: '',
+            mimeType: videoMime,
+            sizeBytes: docSize,
+            headerHex,
+            sha256,
+          });
+        } else if (msg.voice || msg.audio || docMime.startsWith('audio/')) {
+          contentType = 'audio';
+          const isVoice = Boolean(msg.voice);
+          const audioName = String(
+            attrName || (isVoice ? `ovoz_${msg.id}.ogg` : `audio_${msg.id}.mp3`)
+          );
+          const audioMime = docMime || (isVoice ? 'audio/ogg' : 'audio/mpeg');
+          fileName = audioName;
+          let headerHex = '';
+          let sha256: string | undefined;
+          if (docSize <= MAX_FORWARD_BYTES) {
+            try {
+              const mediaBuf = await withTimeout(
+                client.downloadMedia(msg, {}) as Promise<Buffer | undefined>,
+                12000,
+                'Audio download timeout'
+              );
+              if (Buffer.isBuffer(mediaBuf) && mediaBuf.length > 0) {
+                headerHex = mediaBuf.subarray(0, 32).toString('hex').toUpperCase();
+                sha256 = crypto.createHash('sha256').update(mediaBuf).digest('hex');
+                mediaAttachment = {
+                  kind: isVoice ? 'voice' : 'audio',
+                  buffer: mediaBuf,
+                  fileName: audioName,
+                  mimeType: audioMime,
+                  sizeBytes: mediaBuf.length,
+                };
+              }
+            } catch {
+              // ignore download timeout
+            }
+          }
+          report = inspectFileSecurity({
+            fileName: audioName,
+            mimeType: audioMime,
+            sizeBytes: docSize,
+            headerHex,
+            sha256,
           });
         } else if (msg.document) {
           contentType = 'fayl';
-          const doc = msg.document as any;
-          const attrName = doc?.attributes?.find((a: any) => a.fileName)?.fileName;
           const docName = String(attrName || `fayl_${msg.id}.bin`);
+          const mime = docMime || 'application/octet-stream';
           fileName = docName;
           let headerHex = '';
           let sha256: string | undefined;
-          if (Number(doc?.size || 0) <= 2 * 1024 * 1024) {
+          if (docSize <= MAX_FORWARD_BYTES) {
             try {
-              const buf = (await client.downloadMedia(msg, {})) as Buffer | undefined;
+              const buf = await withTimeout(
+                client.downloadMedia(msg, {}) as Promise<Buffer | undefined>,
+                15000,
+                'File download timeout'
+              );
               if (Buffer.isBuffer(buf) && buf.length > 0) {
                 headerHex = buf.subarray(0, 32).toString('hex').toUpperCase();
                 sha256 = crypto.createHash('sha256').update(buf).digest('hex');
+                mediaAttachment = {
+                  kind: 'document',
+                  buffer: buf,
+                  fileName: docName,
+                  mimeType: mime,
+                  sizeBytes: buf.length,
+                };
               }
             } catch {
               // ignore download failure
@@ -451,18 +866,16 @@ export class UserbotManager {
           }
           report = inspectFileSecurity({
             fileName: docName,
-            mimeType: String(doc?.mimeType || 'application/octet-stream'),
-            sizeBytes: Number(doc?.size || 0),
+            mimeType: mime,
+            sizeBytes: docSize,
             headerHex,
             sha256,
           });
         }
 
-        if (!report && textBody) {
-          const linkReports = extractAndScanLinks(textBody);
-          if (linkReports.length > 0) {
-            report = linkReports[0];
-          }
+        const linkReports = textBody ? extractAndScanLinks(textBody) : [];
+        if (linkReports.length > 0 && (!report || linkReports[0].verdict === 'dangerous')) {
+          report = linkReports[0];
         }
 
         const mediaLabel =
@@ -470,35 +883,58 @@ export class UserbotManager {
             ? 'Rasm'
             : contentType === 'video'
             ? 'Video'
+            : contentType === 'audio'
+            ? msg.voice
+              ? 'Ovozli xabar'
+              : 'Audio'
             : contentType === 'fayl'
-            ? 'Fayl'
+            ? `Fayl (${fileName || 'hujjat'})`
             : contentType === 'qr'
             ? 'QR kodli rasm'
+            : linkReports.length > 0
+            ? 'Havolali xabar'
             : 'Xabar';
 
+        const verdictBanner = report
+          ? report.verdict === 'dangerous'
+            ? `⛔ DIQQAT: XAVFLI! OCHMANG VA YUKLAB OLMANG!\nSabab: ${report.summary}`
+            : report.verdict === 'suspicious'
+            ? `⚠️ SHUBHALI! OCHISHDAN OLDIN TEKSHIRING!\nIzoh: ${report.summary}`
+            : `✅ XAVFSIZ: ${report.title}`
+          : '✅ XAVFSIZ: Zararli havola yoki xavfli belgi topilmadi.';
+
         const lines = [
-          `Yuboruvchi: ${fullName}`,
-          `Telegram ID: ${telegramId}`,
-          username ? `Username: ${username}` : null,
-          phone ? `Telefon: ${phone}` : null,
-          `Kelgan kontent: ${mediaLabel}${fileName ? ` (${fileName})` : ''}`,
-          textBody ? `Matn: ${textBody.slice(0, 300)}` : null,
-          report
-            ? `Xavfsizlik xulosasi: ${report.title} (${report.verdict === 'dangerous' ? 'XAVFLI' : report.verdict === 'suspicious' ? 'SHUBHALI' : 'XAVFSIZ'})`
-            : 'Xavfsizlik xulosasi: Oddiy xabar, havfli havola yoki fayl aniqlanmadi',
+          verdictBanner,
+          '',
+          `👤 Yuboruvchi: ${fullName}`,
+          `🆔 Telegram ID: ${telegramId}`,
+          username ? `🔗 Username: ${username}` : null,
+          phone ? `📱 Telefon: ${phone}` : null,
+          `📦 Kontent: ${mediaLabel}`,
+          report?.extractedTarget && contentType === 'qr'
+            ? `🔍 QR kod ichidagi manzil: ${report.extractedTarget}`
+            : null,
+          linkReports.length > 0 && linkReports[0].extractedTarget
+            ? `🌐 Havola: ${linkReports[0].extractedTarget}`
+            : null,
+          textBody ? `💬 Matn: ${textBody.slice(0, 320)}` : null,
         ].filter(Boolean);
 
         const post: BotPostPayload = {
           id: `auto_${Date.now()}_${msg.id}`,
           command: '/auto_guard',
-          title: `Avtomatik Nazorat: ${mediaLabel} keldi`,
+          title:
+            report?.verdict === 'dangerous'
+              ? `🚨 XAVFLI ${mediaLabel.toUpperCase()} — OCHMANG!`
+              : `🔔 Yangi ${mediaLabel} keldi`,
           text: lines.join('\n'),
+          // No sticker for incoming media/guard alerts — real media is attached directly!
           sticker: 'shield',
-          stickerPath: STICKER_PATHS.shield,
+          stickerPath: '',
           buttons: [
             [
               { text: '🛡️ Xavfsizlik bo‘limi', callbackData: 'menu_security', color: 'rose' },
-              { text: '❓ Profil ulash nimaga kerak?', callbackData: 'menu_why_link', color: 'violet' },
+              { text: '⚙️ Nazorat holati', callbackData: 'menu_guard_status', color: 'emerald' },
             ],
           ],
           sentLive: false,
@@ -508,6 +944,7 @@ export class UserbotManager {
         await this.onAlertCallback({
           post,
           report,
+          media: mediaAttachment,
           senderGuard: {
             fullName,
             telegramId,
@@ -529,6 +966,7 @@ export class UserbotManager {
     const rec = activeUserbots.get(userId);
     if (!rec) return;
     activeUserbots.delete(userId);
+    this.saveSessionsToDisk();
     await rec.client.disconnect().catch(() => null);
   }
 }

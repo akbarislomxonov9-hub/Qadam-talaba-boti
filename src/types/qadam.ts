@@ -150,9 +150,16 @@ export interface IncomingSenderInfo {
   telegramId: string;
   username?: string;
   phone?: string;
-  contentType: 'matn' | 'rasm' | 'video' | 'fayl' | 'qr';
+  contentType: 'matn' | 'rasm' | 'video' | 'audio' | 'fayl' | 'qr';
   previewText?: string;
   fileName?: string;
+}
+
+export interface MediaPreviewPayload {
+  kind: 'photo' | 'video' | 'audio' | 'document';
+  fileName?: string;
+  mimeType?: string;
+  dataUrl?: string;
 }
 
 export interface BotMessage {
@@ -162,10 +169,35 @@ export interface BotMessage {
   title?: string;
   text: string;
   stickerPath?: string;
+  mediaPreview?: MediaPreviewPayload;
   buttons?: InlineButtonSpec[][];
   securityReport?: SecurityScanReport;
   senderGuard?: IncomingSenderInfo;
   sentLive?: boolean;
+  timestamp: string;
+}
+
+export interface StudyNoteItem {
+  id: string;
+  subject: string;
+  title: string;
+  content: string;
+  updatedAt: string;
+}
+
+export interface FlashcardItem {
+  id: string;
+  subject: string;
+  question: string;
+  answer: string;
+  mastered: boolean;
+}
+
+export interface OwlChatMessage {
+  id: string;
+  role: 'user' | 'owl';
+  text: string;
+  stickerPath?: string;
   timestamp: string;
 }
 

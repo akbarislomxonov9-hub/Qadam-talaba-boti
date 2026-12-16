@@ -6,11 +6,14 @@ import type { Response } from 'express';
 import {
   getAppUrl,
   isValidChatId,
+  PREMIUM_STICKER_LIST,
   sanitizeText,
   STICKER_PATHS,
   TelegramBotService,
   type BotPostPayload,
+  type BotStickerKey,
 } from './server/telegramService.ts';
+import { askOwlAssistant } from './server/owlAssistantService.ts';
 import {
   analyzeUrlSecurity,
   createInstantTelegramSession,
@@ -104,19 +107,38 @@ async function startServer() {
       markOtpDeliveredToTelegram(challenge.username, challenge.purpose, info.telegramId);
     }
   });
-  await telegramBot.initialize();
 
   // Connected SSE clients for automatic incoming Telegram message alerts
   const sseClients = new Set<{ res: Response; telegramId?: string }>();
 
   const userbotManager = new UserbotManager(async (alert: AutoBotAlertEvent) => {
-    const sentLive = await telegramBot.dispatchToTelegram(
+    const sentLive = await telegramBot.dispatchIncomingGuardAlert(
       alert.targetTelegramId,
-      alert.post
+      alert.post,
+      alert.media
     );
+    const mediaPreview = alert.media
+      ? {
+          kind: alert.media.kind === 'voice' ? 'audio' : alert.media.kind,
+          fileName: alert.media.fileName,
+          mimeType: alert.media.mimeType,
+          dataUrl:
+            alert.media.sizeBytes <= 2_500_000 &&
+            (alert.media.kind === 'photo' ||
+              alert.media.kind === 'audio' ||
+              alert.media.kind === 'voice' ||
+              alert.media.kind === 'video')
+              ? `data:${alert.media.mimeType};base64,${alert.media.buffer.toString('base64')}`
+              : undefined,
+        }
+      : undefined;
+
     const payload = JSON.stringify({
-      ...alert,
       post: { ...alert.post, sentLive },
+      report: alert.report,
+      senderGuard: alert.senderGuard,
+      mediaPreview,
+      targetTelegramId: alert.targetTelegramId,
     });
     for (const client of sseClients) {
       if (
@@ -129,6 +151,42 @@ async function startServer() {
     }
   });
 
+  telegramBot.setUserbotBridge(userbotManager, (session, _token, _chatId) => {
+    const alertPayload = JSON.stringify({
+      type: 'userbot_linked',
+      session,
+    });
+    for (const client of sseClients) {
+      client.res.write(`data: ${alertPayload}\n\n`);
+    }
+  });
+
+  telegramBot.setGuardControl({
+    getSummary: (telegramId) => userbotManager.getGuardSummaryForTelegram(telegramId),
+    setPaused: (telegramId, paused) =>
+      userbotManager.setGuardPausedByTelegramId(telegramId, paused),
+  });
+
+  telegramBot.setOwlHandler(async (question, info) => {
+    return askOwlAssistant({
+      question,
+      context: {
+        studentName: info.fullName,
+        studentGroup: 'KI-214',
+        currentGpa: 4.75,
+        currentXp: 1450,
+        schedules: [],
+        homeworks: [],
+        exams: [],
+        grades: [],
+      },
+    });
+  });
+
+  await telegramBot.initialize();
+  userbotManager.setBotIdentity(telegramBot.getBotUsername(), telegramBot.getBotId());
+  void userbotManager.restoreSavedSessions().catch(() => 0);
+
   app.use('/api', (req, _res, next) => {
     telegramBot.observeRequestOrigin(
       req.get('x-forwarded-host') || req.get('host'),
@@ -139,9 +197,13 @@ async function startServer() {
 
   // Bot health & config status (never exposes secrets)
   app.get('/api/bot/status', (_req, res) => {
+    const ubStatus = userbotManager.getStatus();
     res.json({
       ...telegramBot.getStatus(),
-      userbotConfigured: userbotManager.getStatus().configured,
+      userbotConfigured: ubStatus.configured,
+      activeSessionsCount: ubStatus.activeSessionsCount,
+      monitoredMessagesCount: ubStatus.monitoredMessagesCount,
+      offlineReady: ubStatus.offlineReady,
     });
   });
 
@@ -447,6 +509,7 @@ async function startServer() {
       | 'matn'
       | 'rasm'
       | 'video'
+      | 'audio'
       | 'fayl'
       | 'qr';
     const previewText = sanitizeText(req.body?.previewText || '', 800);
@@ -456,17 +519,25 @@ async function startServer() {
     const headerHex = sanitizeText(req.body?.headerHex || '', 64);
     const qrPayload = sanitizeText(req.body?.qrPayload || '', 1000);
     const chatId = req.body?.chatId;
+    const rawDataUrl =
+      typeof req.body?.mediaDataUrl === 'string' ? req.body.mediaDataUrl.slice(0, 6_000_000) : '';
 
     let report = null;
     if (contentType === 'qr' && qrPayload) {
       report = analyzeUrlSecurity(qrPayload, 'qr');
-    } else if ((contentType === 'fayl' || contentType === 'rasm' || contentType === 'video') && fileName) {
+    } else if (
+      (contentType === 'fayl' ||
+        contentType === 'rasm' ||
+        contentType === 'video' ||
+        contentType === 'audio') &&
+      fileName
+    ) {
       report = inspectFileSecurity({ fileName, mimeType, sizeBytes, headerHex });
-    } else if (previewText) {
-      const links = extractAndScanLinks(previewText);
-      if (links.length > 0) {
-        report = links[0];
-      }
+    }
+
+    const linkReports = previewText ? extractAndScanLinks(previewText) : [];
+    if (linkReports.length > 0 && (!report || linkReports[0].verdict === 'dangerous')) {
+      report = linkReports[0];
     }
 
     const mediaLabel =
@@ -474,30 +545,49 @@ async function startServer() {
         ? 'Rasm'
         : contentType === 'video'
         ? 'Video'
+        : contentType === 'audio'
+        ? 'Audio / Ovozli xabar'
         : contentType === 'fayl'
-        ? 'Fayl'
+        ? `Fayl (${fileName || 'hujjat'})`
         : contentType === 'qr'
-        ? 'QR kod'
+        ? 'QR kodli rasm'
+        : linkReports.length > 0
+        ? 'Havolali xabar'
         : 'Xabar';
 
+    const verdictBanner = report
+      ? report.verdict === 'dangerous'
+        ? `⛔ DIQQAT: XAVFLI! OCHMANG VA YUKLAB OLMANG!\nSabab: ${report.summary}`
+        : report.verdict === 'suspicious'
+        ? `⚠️ SHUBHALI! OCHISHDAN OLDIN TEKSHIRING!\nIzoh: ${report.summary}`
+        : `✅ XAVFSIZ: ${report.title}`
+      : '✅ XAVFSIZ: Zararli havola yoki xavfli belgi topilmadi.';
+
     const identityLines = [
-      `Yuboruvchi: ${fullName}`,
-      `Telegram ID: ${telegramId}`,
-      username ? `Username: ${username.startsWith('@') ? username : `@${username}`}` : null,
-      phone ? `Telefon: ${phone}` : null,
-      `Kelgan kontent: ${mediaLabel}${fileName ? ` (${fileName})` : ''}`,
-      previewText ? `Matn: ${previewText}` : null,
-      report ? `Xavfsizlik xulosasi: ${report.title}` : 'Xavfsizlik xulosasi: Oddiy xabar, havfli havola topilmadi',
+      verdictBanner,
+      '',
+      `👤 Yuboruvchi: ${fullName}`,
+      `🆔 Telegram ID: ${telegramId}`,
+      username ? `🔗 Username: ${username.startsWith('@') ? username : `@${username}`}` : null,
+      phone ? `📱 Telefon: ${phone}` : null,
+      `📦 Kontent: ${mediaLabel}`,
+      qrPayload && contentType === 'qr' ? `🔍 QR kod ichidagi manzil: ${qrPayload}` : null,
+      linkReports.length > 0 && linkReports[0].extractedTarget
+        ? `🌐 Havola: ${linkReports[0].extractedTarget}`
+        : null,
+      previewText ? `💬 Matn: ${previewText}` : null,
     ].filter(Boolean);
 
     const post: BotPostPayload = {
       id: `guard_${Date.now()}`,
       command: '/security_guard',
-      title: `Kiruvchi ${mediaLabel} Nazorati`,
+      title:
+        report?.verdict === 'dangerous'
+          ? `🚨 XAVFLI ${mediaLabel.toUpperCase()} — OCHMANG!`
+          : `🔔 Yangi ${mediaLabel} keldi`,
       text: identityLines.join('\n'),
-      sticker: report?.verdict === 'dangerous' ? 'homework' : 'welcome',
-      stickerPath:
-        report?.verdict === 'dangerous' ? STICKER_PATHS.homework : STICKER_PATHS.welcome,
+      sticker: 'shield',
+      stickerPath: '',
       buttons: [
         [
           { text: '🛡️ Havola / QR tekshirish', callbackData: 'menu_security', color: 'rose' },
@@ -508,10 +598,51 @@ async function startServer() {
       timestamp: new Date().toISOString(),
     };
 
-    const sentLive = await telegramBot.dispatchToTelegram(chatId, post);
+    let attachedMedia:
+      | {
+          kind: 'photo' | 'video' | 'audio' | 'voice' | 'document';
+          buffer: Buffer;
+          fileName: string;
+          mimeType: string;
+          sizeBytes: number;
+        }
+      | undefined;
+
+    const dataMatch = /^data:([^;]+);base64,(.+)$/.exec(rawDataUrl);
+    if (dataMatch) {
+      const detectedMime = dataMatch[1];
+      const buf = Buffer.from(dataMatch[2], 'base64');
+      if (buf.length > 0) {
+        const mediaKind =
+          contentType === 'rasm' || contentType === 'qr'
+            ? 'photo'
+            : contentType === 'video'
+            ? 'video'
+            : contentType === 'audio'
+            ? 'audio'
+            : 'document';
+        attachedMedia = {
+          kind: mediaKind,
+          buffer: buf,
+          fileName: fileName || `media_${Date.now()}.bin`,
+          mimeType: detectedMime || mimeType || 'application/octet-stream',
+          sizeBytes: buf.length,
+        };
+      }
+    }
+
+    const sentLive = await telegramBot.dispatchIncomingGuardAlert(chatId, post, attachedMedia);
     res.json({
       post: { ...post, sentLive },
       report,
+      mediaPreview: attachedMedia
+        ? {
+            kind: attachedMedia.kind === 'voice' ? 'audio' : attachedMedia.kind,
+            fileName: attachedMedia.fileName,
+            mimeType: attachedMedia.mimeType,
+            dataUrl: rawDataUrl || undefined,
+          }
+        : undefined,
       senderGuard: {
         fullName,
         telegramId,
@@ -550,6 +681,117 @@ async function startServer() {
     } catch (error) {
       res.status(400).json({
         error: error instanceof Error ? error.message : 'Jadvalni o‘qishda xatolik yuz berdi',
+      });
+    }
+  });
+
+  // Interactive Bot Conversation Turn (in-app Bot Studio supports /profil phone+code+2FA, /stikerlar, /boyqush)
+  app.post('/api/bot/message', async (req, res) => {
+    try {
+      const chatId =
+        isValidChatId(req.body?.chatId)
+          ? String(req.body.chatId).trim()
+          : sanitizeText(req.body?.sessionChatKey || 'studio_web_chat', 64) || 'studio_web_chat';
+      const text = typeof req.body?.text === 'string' ? req.body.text : '';
+      const fullName = sanitizeText(req.body?.studentName || 'Talaba', 60) || 'Talaba';
+      const dispatchLive = isValidChatId(req.body?.chatId);
+
+      const result = await telegramBot.processBotConversationTurn({
+        chatId,
+        text,
+        fullName,
+        dispatchLive,
+      });
+      res.json(result);
+    } catch (error) {
+      res.status(400).json({
+        error: error instanceof Error ? error.message : 'Bot xabarini qayta ishlashda xatolik',
+      });
+    }
+  });
+
+  // Send any of the 15 Premium Stickers to live Telegram
+  app.post('/api/bot/send-sticker', async (req, res) => {
+    const key = String(req.body?.stickerKey || 'welcome') as BotStickerKey;
+    const chatId = req.body?.chatId;
+    const found = PREMIUM_STICKER_LIST.find((s) => s.key === key);
+    if (!found) {
+      res.status(400).json({ error: 'Stiker topilmadi' });
+      return;
+    }
+    const sentLive = await telegramBot.dispatchStickerOnly(
+      isValidChatId(chatId) ? chatId : undefined,
+      found.key,
+      `✨ Premium Stiker: ${found.label}`
+    );
+    res.json({ ok: true, sticker: found, sentLive });
+  });
+
+  // Schedule a live Telegram reminder from Pro Tools / Web / Mini App
+  app.post('/api/bot/reminder', (req, res) => {
+    const text = sanitizeText(req.body?.text, 300);
+    const minutes = Number(req.body?.minutes || 15);
+    const chatId = req.body?.chatId;
+    if (!text) {
+      res.status(400).json({ error: 'Eslatma matnini kiriting' });
+      return;
+    }
+    const item = telegramBot.scheduleReminder({
+      chatId: isValidChatId(chatId) ? chatId : undefined,
+      minutes: Number.isFinite(minutes) ? minutes : 15,
+      title: 'Qadam Pro Eslatma',
+      text,
+      sticker: 'schedule',
+    });
+    if (!item) {
+      res.status(400).json({ error: 'Telegram Chat ID topilmadi' });
+      return;
+    }
+    res.json({ ok: true, reminder: item });
+  });
+
+  // Send 16:9 Description Picture banner to live Telegram chat for BotFather setup
+  app.post('/api/bot/send-description-pic', async (req, res) => {
+    const chatId = req.body?.chatId;
+    const sentLive = await telegramBot.dispatchDescriptionPicture(
+      isValidChatId(chatId) ? chatId : undefined
+    );
+    const profile = telegramBot.getProfile();
+    res.json({
+      ok: true,
+      sentLive,
+      descriptionPicPath: profile.descriptionPicPath,
+    });
+  });
+
+  // AI Yordamchi Boyqush (Helper Owl) Endpoint
+  app.post('/api/assistant/chat', async (req, res) => {
+    try {
+      const question = typeof req.body?.question === 'string' ? req.body.question : '';
+      const history = Array.isArray(req.body?.history) ? req.body.history : [];
+      const ctx = req.body?.context || {};
+      const result = await askOwlAssistant({
+        question,
+        history,
+        context: {
+          studentName: sanitizeText(ctx.studentName || 'Talaba', 60) || 'Talaba',
+          studentGroup: sanitizeText(ctx.studentGroup || 'KI-214', 32) || 'KI-214',
+          currentGpa: Number(ctx.currentGpa || 4.6),
+          currentXp: Number(ctx.currentXp || 1280),
+          schedules: Array.isArray(ctx.schedules) ? ctx.schedules.slice(0, 20) : [],
+          homeworks: Array.isArray(ctx.homeworks) ? ctx.homeworks.slice(0, 20) : [],
+          exams: Array.isArray(ctx.exams) ? ctx.exams.slice(0, 15) : [],
+          grades: Array.isArray(ctx.grades) ? ctx.grades.slice(0, 20) : [],
+        },
+      });
+      res.json({
+        reply: result.reply,
+        stickerKey: result.stickerKey,
+        stickerPath: STICKER_PATHS[result.stickerKey as BotStickerKey] || STICKER_PATHS.owl_genius,
+      });
+    } catch (error) {
+      res.status(400).json({
+        error: error instanceof Error ? error.message : 'Yordamchi Boyqush javob bera olmadi',
       });
     }
   });

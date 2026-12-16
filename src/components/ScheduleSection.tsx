@@ -120,6 +120,13 @@ export const ScheduleSection: React.FC<ScheduleSectionProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     setImportError('');
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setImportError(
+        'Oflayn rejimda rasm/PDF tahlili vaqtincha o‘chiq — internet ulanganda ishlaydi. «Dars qo‘shish» tugmasi orqali jadvalni oflayn ham kirita olasiz.'
+      );
+      e.target.value = '';
+      return;
+    }
     setImporting(true);
     setParsedPreview([]);
     try {

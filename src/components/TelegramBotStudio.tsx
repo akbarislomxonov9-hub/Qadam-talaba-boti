@@ -43,6 +43,13 @@ import type {
   SecurityScanReport,
   TelegramSessionUser,
 } from '../types/qadam';
+import { safePostJson } from '../lib/safeFetch';
+import {
+  analyzeFileOffline,
+  analyzeUrlOffline,
+  buildOfflineBotReply,
+  enqueueOfflineAction,
+} from '../lib/offlineSync';
 
 interface BotProfileState {
   name: string;
@@ -68,6 +75,7 @@ interface TelegramBotStudioProps {
   onAppendMessage: (msg: BotMessage) => void;
   onOpenMiniApp: () => void;
   onOpenAuthModal: (purpose: 'login' | 'link') => void;
+  onSessionConnected?: (token: string, session: TelegramSessionUser) => void;
   telegramChatId: string;
   onChangeTelegramChatId: (chatId: string) => void;
 }
@@ -158,13 +166,25 @@ const SecurityVerdictCard: React.FC<{ report: SecurityScanReport }> = ({ report 
   const isDanger = report.verdict === 'dangerous';
   const isSuspicious = report.verdict === 'suspicious';
   const borderClass = isDanger
-    ? 'border-rose-400/60 bg-rose-500/10 text-rose-900 dark:text-rose-100'
+    ? 'border-rose-400/70 bg-rose-500/12 text-rose-900 dark:text-rose-100'
     : isSuspicious
-    ? 'border-amber-400/60 bg-amber-500/10 text-amber-900 dark:text-amber-100'
+    ? 'border-amber-400/70 bg-amber-500/12 text-amber-900 dark:text-amber-100'
     : 'border-emerald-400/60 bg-emerald-500/10 text-emerald-900 dark:text-emerald-100';
 
   return (
     <div className={`rounded-2xl border p-3.5 space-y-2 text-xs ${borderClass}`}>
+      {isDanger && (
+        <div className="rounded-xl bg-rose-600 text-white px-3 py-1.5 font-bold tracking-tight flex items-center gap-1.5">
+          <ShieldAlert className="w-4 h-4 shrink-0" />
+          <span>XAVFLI! OCHMANG VA YUKLAB OLMANG!</span>
+        </div>
+      )}
+      {isSuspicious && (
+        <div className="rounded-xl bg-amber-500 text-white px-3 py-1.5 font-bold tracking-tight flex items-center gap-1.5">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>SHUBHALI! OCHISHDAN OLDIN TEKSHIRING!</span>
+        </div>
+      )}
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 font-semibold">
           {isDanger ? (
@@ -244,6 +264,7 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
   onAppendMessage,
   onOpenMiniApp,
   onOpenAuthModal,
+  onSessionConnected,
   telegramChatId,
   onChangeTelegramChatId,
 }) => {
@@ -255,6 +276,9 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
     hasDefaultChatId: boolean;
     appUrl?: string;
     isPrivateDevUrl?: boolean;
+    activeSessionsCount?: number;
+    monitoredMessagesCount?: number;
+    offlineReady?: boolean;
   }>({ liveConnected: false, botUsername: null, hasDefaultChatId: false });
 
   const [profile, setProfile] = useState<BotProfileState>(DEFAULT_PROFILE_STATE);
@@ -263,6 +287,7 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
   const [editDescription, setEditDescription] = useState(DEFAULT_PROFILE_STATE.description);
   const [editMiniAppUrl, setEditMiniAppUrl] = useState('');
   const [syncingProfile, setSyncingProfile] = useState(false);
+  const [sendingBanner, setSendingBanner] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [avatarError, setAvatarError] = useState(false);
@@ -280,9 +305,16 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
   const [senderPhone, setSenderPhone] = useState('+998 90 555 12 34');
   const [senderContentType, setSenderContentType] = useState<IncomingSenderInfo['contentType']>('matn');
   const [senderText, setSenderText] = useState('Salom! Mana bu havolaga kiring: http://teleram-bonus.xyz/gift');
+  const [simMediaFile, setSimMediaFile] = useState<{
+    fileName: string;
+    mimeType: string;
+    sizeBytes: number;
+    dataUrl: string;
+  } | null>(null);
 
   const qrInputRef = useRef<HTMLInputElement | null>(null);
   const fileScanInputRef = useRef<HTMLInputElement | null>(null);
+  const simMediaInputRef = useRef<HTMLInputElement | null>(null);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -316,6 +348,70 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
   const nowTime = () =>
     new Date().toLocaleTimeString('uz-UZ', { hour: '2-digit', minute: '2-digit' });
 
+  const sendToServerBotChat = async (text: string) => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      const offlineMsg = buildOfflineBotReply({
+        cmd: text,
+        studentName,
+        studentGroup,
+        schedules,
+        homeworks,
+        exams,
+        grades,
+        leaderboard,
+        currentGpa,
+        currentXp,
+      });
+      onAppendMessage(offlineMsg);
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await safePostJson<any>('/api/bot/message', {
+        text,
+        studentName,
+        chatId: telegramChatId.trim() || undefined,
+        sessionChatKey: telegramSession?.id || 'studio_web_chat',
+      });
+      if (!res.ok || !res.data) {
+        onAppendMessage(
+          buildOfflineBotReply({
+            cmd: text,
+            studentName,
+            studentGroup,
+            schedules,
+            homeworks,
+            exams,
+            grades,
+            leaderboard,
+            currentGpa,
+            currentXp,
+          })
+        );
+        return;
+      }
+      const data = res.data;
+      if (data?.post) {
+        onAppendMessage({
+          id: data.post.id,
+          sender: 'bot',
+          command: data.post.command,
+          title: data.post.title,
+          text: data.post.text,
+          stickerPath: data.post.stickerPath || STICKER_WELCOME_IMAGE,
+          buttons: data.post.buttons,
+          sentLive: data.post.sentLive,
+          timestamp: nowTime(),
+        });
+      }
+      if (data?.connectedSession && data?.connectedToken && onSessionConnected) {
+        onSessionConnected(data.connectedToken, data.connectedSession);
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const triggerCommand = async (rawCmd: string) => {
     const cmd = rawCmd.trim();
     if (!cmd) return;
@@ -329,29 +425,56 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
     });
 
     if (cmd.startsWith('/start')) {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        onAppendMessage(
+          buildOfflineBotReply({
+            cmd: '/start',
+            studentName,
+            studentGroup,
+            schedules,
+            homeworks,
+            exams,
+            grades,
+            leaderboard,
+            currentGpa,
+            currentXp,
+          })
+        );
+        return;
+      }
       setLoading(true);
       try {
-        const res = await fetch('/api/bot/start', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            studentName,
-            chatId: telegramChatId.trim() || undefined,
-          }),
+        const res = await safePostJson<any>('/api/bot/start', {
+          studentName,
+          chatId: telegramChatId.trim() || undefined,
         });
-        const data = await res.json();
-        if (data?.post) {
+        if (res.ok && res.data?.post) {
           onAppendMessage({
-            id: data.post.id,
+            id: res.data.post.id,
             sender: 'bot',
             command: '/start',
-            title: data.post.title,
-            text: data.post.text,
-            stickerPath: data.post.stickerPath || STICKER_WELCOME_IMAGE,
-            buttons: data.post.buttons,
-            sentLive: data.post.sentLive,
+            title: res.data.post.title,
+            text: res.data.post.text,
+            stickerPath: res.data.post.stickerPath || STICKER_WELCOME_IMAGE,
+            buttons: res.data.post.buttons,
+            sentLive: res.data.post.sentLive,
             timestamp: nowTime(),
           });
+        } else {
+          onAppendMessage(
+            buildOfflineBotReply({
+              cmd: '/start',
+              studentName,
+              studentGroup,
+              schedules,
+              homeworks,
+              exams,
+              grades,
+              leaderboard,
+              currentGpa,
+              currentXp,
+            })
+          );
         }
       } finally {
         setLoading(false);
@@ -362,6 +485,29 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
     // If user typed a URL directly in chat, auto-scan it!
     if (/https?:\/\/|www\./i.test(cmd)) {
       await runLinkScan(cmd);
+      return;
+    }
+
+    // Route real server bot commands, utility commands, phone numbers, codes, or 2FA passwords to server bot conversation!
+    const isDirectBotFlow =
+      cmd.startsWith('/profil') ||
+      cmd.startsWith('/stikerlar') ||
+      cmd.startsWith('/boyqush') ||
+      cmd.startsWith('/cancel') ||
+      cmd.startsWith('/eslatma') ||
+      cmd.startsWith('/fokus') ||
+      cmd.startsWith('/test') ||
+      cmd.startsWith('/tarjima') ||
+      cmd.startsWith('/qisqartir') ||
+      cmd.startsWith('/kalkulyator') ||
+      cmd.startsWith('/gpa') ||
+      cmd.startsWith('/nazorat') ||
+      cmd.startsWith('/yordam') ||
+      /^\+?\d[\d\s\-()]{4,}$/.test(cmd) ||
+      messages.slice(-1)[0]?.command?.startsWith('/profil');
+
+    if (isDirectBotFlow) {
+      await sendToServerBotChat(cmd);
       return;
     }
 
@@ -392,7 +538,99 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
       return;
     }
     if (callbackData === 'menu_profile_link') {
-      onOpenAuthModal('link');
+      setBotView('chat');
+      void sendToServerBotChat('/profil');
+      return;
+    }
+    if (callbackData === 'link_cancel') {
+      setBotView('chat');
+      void sendToServerBotChat('/cancel');
+      return;
+    }
+    if (callbackData === 'menu_stickers') {
+      setBotView('chat');
+      void sendToServerBotChat('/stikerlar');
+      return;
+    }
+    if (callbackData === 'menu_owl') {
+      setBotView('chat');
+      void sendToServerBotChat('/boyqush');
+      return;
+    }
+    if (callbackData === 'menu_guard_status') {
+      setBotView('chat');
+      void sendToServerBotChat('/nazorat_holati');
+      return;
+    }
+    if (callbackData === 'start_focus_25') {
+      setBotView('chat');
+      void sendToServerBotChat('/fokus 25');
+      return;
+    }
+    if (callbackData === 'start_focus_50') {
+      setBotView('chat');
+      void sendToServerBotChat('/fokus 50');
+      return;
+    }
+    if (callbackData.startsWith('send_sticker:')) {
+      const key = callbackData.slice('send_sticker:'.length);
+      const found = PREMIUM_STICKERS.find((s) => s.key === key);
+      if (found) {
+        const body = {
+          stickerKey: found.key,
+          chatId: telegramChatId.trim() || undefined,
+        };
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          enqueueOfflineAction({
+            endpoint: '/api/bot/send-sticker',
+            body,
+            label: `Stiker: ${found.label}`,
+          });
+          onAppendMessage({
+            id: `st_${Date.now()}_${found.key}`,
+            sender: 'bot',
+            title: `Premium Stiker · ${found.label}`,
+            text: `${found.label} stikeri oflayn oynada ochildi (internet ulanganda Telegramga yuboriladi).`,
+            stickerPath: found.src,
+            sentLive: false,
+            timestamp: nowTime(),
+          });
+          return;
+        }
+        void fetch('/api/bot/send-sticker', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        })
+          .then((r) => r.json())
+          .then((d) => {
+            onAppendMessage({
+              id: `st_${Date.now()}_${found.key}`,
+              sender: 'bot',
+              title: `Premium Stiker · ${found.label}`,
+              text: `${found.label} stikeri yuborildi.`,
+              stickerPath: found.src,
+              sentLive: Boolean(d?.sentLive),
+              timestamp: nowTime(),
+            });
+          })
+          .catch(() => {
+            enqueueOfflineAction({
+              endpoint: '/api/bot/send-sticker',
+              body,
+              label: `Stiker: ${found.label}`,
+            });
+            onAppendMessage({
+              id: `st_${Date.now()}_${found.key}`,
+              sender: 'bot',
+              title: `Premium Stiker · ${found.label}`,
+              text: `${found.label} stikeri oflayn saqlandi.`,
+              stickerPath: found.src,
+              sentLive: false,
+              timestamp: nowTime(),
+            });
+          });
+      }
       return;
     }
     if (callbackData === 'menu_why_link') {
@@ -542,24 +780,31 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
     if (!urlToScan.trim()) return;
     setScanning(true);
     try {
-      const res = await fetch('/api/security/scan-link', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: urlToScan }),
-      });
-      const data = await res.json();
-      if (data?.report) {
-        setLatestReport(data.report);
-        onAppendMessage({
-          id: `sec_link_${Date.now()}`,
-          sender: 'bot',
-          command: '/scan_link',
-          title: 'Havola Xavfsizligi Tekshiruvi',
-          text: `Tekshirilgan manzil: ${urlToScan}`,
-          securityReport: data.report,
-          timestamp: nowTime(),
-        });
+      let report = null;
+      if (typeof navigator === 'undefined' || navigator.onLine) {
+        try {
+          const res = await fetch('/api/security/scan-link', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ url: urlToScan }),
+          });
+          const data = await res.json();
+          report = data?.report || null;
+        } catch {
+          report = null;
+        }
       }
+      if (!report) report = analyzeUrlOffline(urlToScan, 'link');
+      setLatestReport(report);
+      onAppendMessage({
+        id: `sec_link_${Date.now()}`,
+        sender: 'bot',
+        command: '/scan_link',
+        title: 'Havola Xavfsizligi Tekshiruvi',
+        text: `Tekshirilgan manzil: ${urlToScan}`,
+        securityReport: report,
+        timestamp: nowTime(),
+      });
     } finally {
       setScanning(false);
     }
@@ -568,24 +813,31 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
   const runQrPayloadScan = async (payload: string, sourceLabel = 'QR kod') => {
     setScanning(true);
     try {
-      const res = await fetch('/api/security/scan-qr', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ payload }),
-      });
-      const data = await res.json();
-      if (data?.report) {
-        setLatestReport(data.report);
-        onAppendMessage({
-          id: `sec_qr_${Date.now()}`,
-          sender: 'bot',
-          command: '/scan_qr',
-          title: `${sourceLabel} O‘qildi va Tekshirildi`,
-          text: `QR ichidagi matn: ${payload}`,
-          securityReport: data.report,
-          timestamp: nowTime(),
-        });
+      let report = null;
+      if (typeof navigator === 'undefined' || navigator.onLine) {
+        try {
+          const res = await fetch('/api/security/scan-qr', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ payload }),
+          });
+          const data = await res.json();
+          report = data?.report || null;
+        } catch {
+          report = null;
+        }
       }
+      if (!report) report = analyzeUrlOffline(payload, 'qr');
+      setLatestReport(report);
+      onAppendMessage({
+        id: `sec_qr_${Date.now()}`,
+        sender: 'bot',
+        command: '/scan_qr',
+        title: `${sourceLabel} O‘qildi va Tekshirildi`,
+        text: `QR ichidagi matn: ${payload}`,
+        securityReport: report,
+        timestamp: nowTime(),
+      });
     } finally {
       setScanning(false);
     }
@@ -627,18 +879,29 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
       const fullBuf = file.size <= 10 * 1024 * 1024 ? await file.arrayBuffer() : sliceBuf;
       const sha256 = await computeSha256Hex(fullBuf);
 
-      const res = await fetch('/api/security/scan-file', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fileName: file.name,
-          mimeType: file.type || 'application/octet-stream',
-          sizeBytes: file.size,
-          headerHex,
-          sha256,
-        }),
-      });
-      const data = await res.json();
+      let report = null;
+      if (typeof navigator === 'undefined' || navigator.onLine) {
+        try {
+          const res = await fetch('/api/security/scan-file', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              fileName: file.name,
+              mimeType: file.type || 'application/octet-stream',
+              sizeBytes: file.size,
+              headerHex,
+              sha256,
+            }),
+          });
+          const data = await res.json();
+          report = data?.report || null;
+        } catch {
+          report = null;
+        }
+      }
+      if (!report) {
+        report = analyzeFileOffline(file.name, file.type || 'application/octet-stream', file.size);
+      }
 
       // If it's an image, also check if it carries a hidden QR code!
       let qrFound: string | null = null;
@@ -646,8 +909,8 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
         qrFound = await decodeQrFromImageFile(file);
       }
 
-      if (data?.report) {
-        setLatestReport(data.report);
+      if (report) {
+        setLatestReport(report);
         onAppendMessage({
           id: `sec_file_${Date.now()}`,
           sender: 'bot',
@@ -656,7 +919,7 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
           text: `${file.name} (${Math.max(1, Math.round(file.size / 1024))} KB) tekshirildi.${
             qrFound ? `\nRasmda QR kod topildi: ${qrFound}` : ''
           }`,
-          securityReport: data.report,
+          securityReport: report,
           timestamp: nowTime(),
         });
       }
@@ -670,39 +933,63 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
     }
   };
 
+  const handleSimMediaSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 4_000_000) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setSimMediaFile({
+          fileName: file.name,
+          mimeType: file.type || 'application/octet-stream',
+          sizeBytes: file.size,
+          dataUrl: reader.result,
+        });
+        if (file.type.startsWith('image/')) setSenderContentType('rasm');
+        else if (file.type.startsWith('video/')) setSenderContentType('video');
+        else if (file.type.startsWith('audio/')) setSenderContentType('audio');
+        else setSenderContentType('fayl');
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
   const handleSimulateIncomingGuard = async (e: React.FormEvent) => {
     e.preventDefault();
     setScanning(true);
     try {
       const fileHint =
-        senderContentType === 'rasm'
-          ? 'screenshot.jpg'
+        simMediaFile?.fileName ||
+        (senderContentType === 'rasm'
+          ? 'rasm.jpg'
           : senderContentType === 'video'
-          ? 'lecture_clip.mp4'
+          ? 'video.mp4'
+          : senderContentType === 'audio'
+          ? 'ovoz.ogg'
           : senderContentType === 'fayl'
           ? 'jadval_update.apk'
-          : undefined;
+          : undefined);
       const headerHexHint =
         senderContentType === 'fayl' ? '504B0304' : senderContentType === 'rasm' ? 'FFD8FF' : '';
 
-      const res = await fetch('/api/bot/incoming-guard', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fullName: senderName,
-          telegramId: senderId,
-          username: senderUsername,
-          phone: senderPhone,
-          contentType: senderContentType,
-          previewText: senderText,
-          fileName: fileHint,
-          headerHex: headerHexHint,
-          qrPayload: senderContentType === 'qr' ? senderText : undefined,
-          chatId: telegramChatId.trim() || undefined,
-        }),
+      const res = await safePostJson<any>('/api/bot/incoming-guard', {
+        fullName: senderName,
+        telegramId: senderId,
+        username: senderUsername,
+        phone: senderPhone,
+        contentType: senderContentType,
+        previewText: senderText,
+        fileName: fileHint,
+        mimeType: simMediaFile?.mimeType,
+        sizeBytes: simMediaFile?.sizeBytes,
+        headerHex: headerHexHint,
+        qrPayload: senderContentType === 'qr' ? senderText : undefined,
+        mediaDataUrl: simMediaFile?.dataUrl,
+        chatId: telegramChatId.trim() || undefined,
       });
-      const data = await res.json();
-      if (data?.post) {
+      if (res.ok && res.data?.post) {
+        const data = res.data;
         if (data.report) setLatestReport(data.report);
         onAppendMessage({
           id: data.post.id,
@@ -710,13 +997,67 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
           command: '/security_guard',
           title: data.post.title,
           text: data.post.text,
-          stickerPath: data.post.stickerPath,
+          stickerPath: undefined,
+          mediaPreview: data.mediaPreview,
           buttons: data.post.buttons,
           securityReport: data.report || undefined,
           senderGuard: data.senderGuard,
           sentLive: data.post.sentLive,
           timestamp: nowTime(),
         });
+        setSimMediaFile(null);
+        setBotView('chat');
+      } else {
+        const offlineRep =
+          senderContentType === 'qr' && senderText
+            ? analyzeUrlOffline(senderText, 'qr')
+            : fileHint && (senderContentType === 'fayl' || senderContentType === 'rasm' || senderContentType === 'video' || senderContentType === 'audio')
+            ? analyzeFileOffline(fileHint, simMediaFile?.mimeType || '', simMediaFile?.sizeBytes || 0)
+            : analyzeUrlOffline(senderText || 'https://qadam.uz', 'link');
+        setLatestReport(offlineRep);
+        onAppendMessage({
+          id: `sec_off_${Date.now()}`,
+          sender: 'bot',
+          command: '/security_guard',
+          title:
+            offlineRep.verdict === 'dangerous'
+              ? `🚨 XAVFLI ${senderContentType.toUpperCase()} — OCHMANG!`
+              : `🔔 Yangi ${senderContentType} (Oflayn tahlil)`,
+          text: `${
+            offlineRep.verdict === 'dangerous'
+              ? '⛔ DIQQAT: XAVFLI! OCHMANG VA YUKLAB OLMANG!'
+              : offlineRep.summary
+          }\n\n👤 Yuboruvchi: ${senderName}\n🆔 Telegram ID: ${senderId}\n💬 Matn: ${senderText}`,
+          stickerPath: undefined,
+          mediaPreview: simMediaFile
+            ? {
+                kind:
+                  senderContentType === 'rasm' || senderContentType === 'qr'
+                    ? 'photo'
+                    : senderContentType === 'video'
+                    ? 'video'
+                    : senderContentType === 'audio'
+                    ? 'audio'
+                    : 'document',
+                fileName: simMediaFile.fileName,
+                mimeType: simMediaFile.mimeType,
+                dataUrl: simMediaFile.dataUrl,
+              }
+            : undefined,
+          securityReport: offlineRep,
+          senderGuard: {
+            fullName: senderName,
+            telegramId: senderId,
+            username: senderUsername,
+            phone: senderPhone,
+            contentType: senderContentType,
+            previewText: senderText,
+            fileName: fileHint,
+          },
+          sentLive: false,
+          timestamp: nowTime(),
+        });
+        setSimMediaFile(null);
         setBotView('chat');
       }
     } finally {
@@ -729,17 +1070,17 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
     setSyncingProfile(true);
     setSyncMessage(null);
     try {
-      const res = await fetch('/api/bot/sync-profile', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: editName,
-          shortDescription: editBio,
-          description: editDescription,
-          miniAppUrl: editMiniAppUrl.trim() || undefined,
-        }),
+      const res = await safePostJson<any>('/api/bot/sync-profile', {
+        name: editName,
+        shortDescription: editBio,
+        description: editDescription,
+        miniAppUrl: editMiniAppUrl.trim() || undefined,
       });
-      const data = await res.json();
+      if (!res.ok || !res.data) {
+        setSyncMessage(res.error || 'Profilni saqlashda xatolik yuz berdi.');
+        return;
+      }
+      const data = res.data;
       if (data?.status) {
         setBotStatus(data.status);
         if (data.status.appUrl) setEditMiniAppUrl(data.status.appUrl);
@@ -770,6 +1111,38 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
     a.click();
   };
 
+  const handleSendDescriptionPicToTelegram = async () => {
+    setSendingBanner(true);
+    setSyncMessage(null);
+    try {
+      const res = await fetch('/api/bot/send-description-pic', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chatId: telegramChatId.trim() || undefined,
+        }),
+      });
+      const data = await res.json();
+      setSyncMessage(
+        data?.sentLive
+          ? 'Description Picture Telegram bot chatiga yuborildi — @BotFather ga joylashtirishingiz mumkin!'
+          : 'Rasm tayyor (Telegram Chat ID kiriting yoki Yuklab olish tugmasini bosing).'
+      );
+      onAppendMessage({
+        id: `banner_ui_${Date.now()}`,
+        sender: 'bot',
+        command: '/banner',
+        title: 'Bot Description Picture (16:9)',
+        text: '@QadamTalabaBot kirish banneri tayyorlandi va Telegramga yuborildi.',
+        stickerPath: profile.descriptionPicPath || BOT_DESCRIPTION_BANNER_IMAGE,
+        sentLive: Boolean(data?.sentLive),
+        timestamp: nowTime(),
+      });
+    } finally {
+      setSendingBanner(false);
+    }
+  };
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
       {/* Main Telegram Bot Window */}
@@ -777,7 +1150,7 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
         {/* Bot Header with Bot Pic + Mode Switcher */}
         <div className="px-4 sm:px-5 py-3 border-b border-slate-200/60 dark:border-white/10 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-11 h-11 rounded-full overflow-hidden liquid-glass-azure flex items-center justify-center text-white shrink-0 border border-white/60 dark:border-white/15">
+            <div className="w-11 h-11 rounded-full overflow-hidden liquid-glass-azure flex items-center justify-center text-white shrink-0 border border-white/60 dark:border-white/15 animate-soft-breath">
               {!avatarError ? (
                 <img
                   src={profile.avatarPath || BOT_AVATAR_IMAGE}
@@ -831,17 +1204,61 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
           <>
             <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
               {messages.map((msg) => (
-                <div
+                <motion.div
                   key={msg.id}
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
                   className={`flex flex-col ${
                     msg.sender === 'user' ? 'items-end' : 'items-start'
                   } space-y-2`}
                 >
-                  {msg.sender === 'bot' && msg.stickerPath && (
-                    <StickerVisual
-                      src={msg.stickerPath}
-                      alt="Qadam Telegram Premium Stikeri"
-                    />
+                  {msg.sender === 'bot' && msg.mediaPreview && (
+                    <div className="max-w-xs sm:max-w-sm rounded-3xl overflow-hidden liquid-glass p-2 shadow-lg space-y-2">
+                      {msg.mediaPreview.kind === 'photo' && msg.mediaPreview.dataUrl && (
+                        <img
+                          src={msg.mediaPreview.dataUrl}
+                          alt={msg.mediaPreview.fileName || 'Kelgan rasm'}
+                          className="w-full max-h-72 object-cover rounded-2xl"
+                        />
+                      )}
+                      {msg.mediaPreview.kind === 'video' && msg.mediaPreview.dataUrl && (
+                        <video
+                          src={msg.mediaPreview.dataUrl}
+                          controls
+                          className="w-full max-h-64 rounded-2xl bg-black"
+                        />
+                      )}
+                      {msg.mediaPreview.kind === 'audio' && msg.mediaPreview.dataUrl && (
+                        <audio src={msg.mediaPreview.dataUrl} controls className="w-64 sm:w-72" />
+                      )}
+                      {msg.mediaPreview.kind === 'document' && (
+                        <div className="px-3 py-2 rounded-2xl liquid-glass-subtle flex items-center gap-2 text-xs text-slate-800 dark:text-slate-100">
+                          <FileSearch className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                          <span className="font-mono truncate">
+                            {msg.mediaPreview.fileName || 'Biriktirilgan fayl'}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {msg.sender === 'bot' && !msg.mediaPreview && msg.stickerPath && (
+                    msg.command === '/banner' ? (
+                      <div className="w-full max-w-sm aspect-video rounded-3xl overflow-hidden liquid-glass p-1.5 shadow-lg">
+                        <img
+                          src={msg.stickerPath}
+                          alt="Qadam Bot Description Picture"
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover rounded-2xl"
+                        />
+                      </div>
+                    ) : (
+                      <StickerVisual
+                        src={msg.stickerPath}
+                        alt="Qadam Telegram Premium Stikeri"
+                      />
+                    )
                   )}
 
                   <div
@@ -890,7 +1307,7 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
                                   ? onOpenMiniApp()
                                   : handleMenuCallback(btn.callbackData || 'menu_schedule')
                               }
-                              className={`liquid-transition min-h-[42px] px-3.5 py-2 rounded-2xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${getButtonColorClass(
+                              className={`pro-btn liquid-transition min-h-[42px] px-3.5 py-2 rounded-2xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${getButtonColorClass(
                                 btn.color || (btn.webAppUrl ? 'azure' : 'cyan')
                               )} ${row.length === 1 ? 'sm:col-span-2' : ''}`}
                             >
@@ -902,7 +1319,7 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
                       ))}
                     </div>
                   )}
-                </div>
+                </motion.div>
               ))}
               <div ref={feedEndRef} />
             </div>
@@ -912,19 +1329,25 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
                 {(
                   [
                     ['/start', 'azure'],
+                    ['/profil', 'emerald'],
+                    ['/nazorat_holati', 'emerald'],
+                    ['/eslatma 10 Dars', 'amber'],
+                    ['/fokus 25', 'cyan'],
+                    ['/test Algoritmlar', 'violet'],
+                    ['/gpa 92 85 78 95', 'cyan'],
+                    ['/boyqush', 'cyan'],
+                    ['/stikerlar', 'violet'],
                     ['/jadval', 'cyan'],
                     ['/vazifalar', 'emerald'],
-                    ['/imtihonlar', 'amber'],
-                    ['/reyting', 'violet'],
                     ['/xavfsizlik', 'rose'],
-                    ['/nimaga_ulash', 'violet'],
+                    ['/yordam', 'azure'],
                   ] as const
                 ).map(([cmd, color]) => (
                   <button
                     key={cmd}
                     type="button"
                     onClick={() => void triggerCommand(cmd)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-mono font-semibold whitespace-nowrap shrink-0 min-h-[36px] cursor-pointer liquid-transition ${getButtonColorClass(
+                    className={`pro-btn px-3 py-1.5 rounded-xl text-xs font-mono font-semibold whitespace-nowrap shrink-0 min-h-[36px] cursor-pointer liquid-transition ${getButtonColorClass(
                       color
                     )}`}
                   >
@@ -952,7 +1375,7 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
                 <button
                   type="submit"
                   disabled={loading}
-                  className="liquid-glass-azure min-h-[44px] px-4 rounded-2xl text-white inline-flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                  className="pro-btn liquid-glass-azure min-h-[44px] px-4 rounded-2xl text-white inline-flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Send className="w-4 h-4" />
                   Yuborish
@@ -1133,9 +1556,10 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
                   }
                   className="px-3 py-2 rounded-xl liquid-glass text-xs text-slate-900 dark:text-white"
                 >
-                  <option value="matn" className="bg-white dark:bg-slate-900">Matnli xabar</option>
+                  <option value="matn" className="bg-white dark:bg-slate-900">Matn / Havola</option>
                   <option value="rasm" className="bg-white dark:bg-slate-900">Rasm</option>
                   <option value="video" className="bg-white dark:bg-slate-900">Video</option>
+                  <option value="audio" className="bg-white dark:bg-slate-900">Audio / Ovozli xabar</option>
                   <option value="fayl" className="bg-white dark:bg-slate-900">Fayl (.apk)</option>
                   <option value="qr" className="bg-white dark:bg-slate-900">QR kod</option>
                 </select>
@@ -1143,17 +1567,34 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
                   type="text"
                   value={senderText}
                   onChange={(e) => setSenderText(e.target.value)}
-                  placeholder="Xabar matni yoki havola"
+                  placeholder="Xabar matni, havola yoki QR tarkibi"
                   className="sm:col-span-2 px-3 py-2 rounded-xl liquid-glass text-xs text-slate-900 dark:text-white"
                 />
               </div>
-              <button
-                type="submit"
-                disabled={scanning}
-                className="liquid-btn-emerald px-4 py-2.5 rounded-2xl text-xs font-semibold min-h-[42px] cursor-pointer"
-              >
-                Kelgan xabarni botda ko‘rsatish va tekshirish
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  ref={simMediaInputRef}
+                  type="file"
+                  accept="image/*,video/*,audio/*,.pdf,.zip,.apk,.docx"
+                  onChange={handleSimMediaSelect}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => simMediaInputRef.current?.click()}
+                  className="pro-btn liquid-glass px-3.5 py-2 rounded-2xl text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 min-h-[42px] cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  {simMediaFile ? `Biriktirildi: ${simMediaFile.fileName}` : 'Haqiqiy rasm/video/audio biriktirish'}
+                </button>
+                <button
+                  type="submit"
+                  disabled={scanning}
+                  className="pro-btn liquid-btn-emerald px-4 py-2.5 rounded-2xl text-xs font-semibold min-h-[42px] cursor-pointer"
+                >
+                  Kelgan xabarni botda ko‘rsatish va tekshirish
+                </button>
+              </div>
             </form>
           </div>
         )}
@@ -1182,13 +1623,22 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
                 <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 whitespace-pre-line leading-relaxed">
                   {profile.description}
                 </p>
-                <div className="pt-2">
+                <div className="pt-2 flex flex-col sm:flex-row gap-2">
                   <button
                     type="button"
                     onClick={() => void triggerCommand('/start')}
-                    className="liquid-glass-azure w-full py-3 rounded-2xl text-xs font-semibold text-white uppercase tracking-wide min-h-[44px] cursor-pointer"
+                    className="liquid-glass-azure flex-1 py-3 rounded-2xl text-xs font-semibold text-white uppercase tracking-wide min-h-[44px] cursor-pointer"
                   >
                     Boshlash (/start)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={sendingBanner}
+                    onClick={() => void handleSendDescriptionPicToTelegram()}
+                    className="liquid-btn-emerald inline-flex items-center justify-center gap-1.5 px-4 py-3 rounded-2xl text-xs font-semibold min-h-[44px] cursor-pointer disabled:opacity-60"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    {sendingBanner ? 'Yuborilmoqda...' : 'Telegramga yuborish'}
                   </button>
                 </div>
               </div>
@@ -1237,21 +1687,32 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
                     Description Pic (16:9)
                   </div>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    @BotFather → Description Pic
+                    @BotFather → Edit Description Picture
                   </p>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      downloadImage(
-                        profile.descriptionPicPath || BOT_DESCRIPTION_BANNER_IMAGE,
-                        'qadam-description-pic.jpg'
-                      )
-                    }
-                    className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    Yuklab olish
-                  </button>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadImage(
+                          profile.descriptionPicPath || BOT_DESCRIPTION_BANNER_IMAGE,
+                          'qadam-description-pic.jpg'
+                        )
+                      }
+                      className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Yuklab olish
+                    </button>
+                    <button
+                      type="button"
+                      disabled={sendingBanner}
+                      onClick={() => void handleSendDescriptionPicToTelegram()}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-400 cursor-pointer disabled:opacity-60"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      {sendingBanner ? 'Yuborilmoqda...' : 'Telegramga yuborish'}
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1386,7 +1847,7 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
           </div>
 
           {telegramSession ? (
-            <div className="liquid-glass-subtle rounded-2xl p-3.5 space-y-1 text-xs">
+            <div className="liquid-glass-subtle rounded-2xl p-3.5 space-y-1.5 text-xs">
               <p className="font-semibold text-slate-900 dark:text-white">
                 {telegramSession.displayName} ({telegramSession.username})
               </p>
@@ -1394,11 +1855,24 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
                 ID: {telegramSession.telegramId || '—'}
                 {telegramSession.phone ? ` · ${telegramSession.phone}` : ''}
               </p>
+              <div className="pt-1 flex items-center justify-between text-[11px] text-emerald-700 dark:text-emerald-300 font-medium">
+                <span>24/7 Offline Himoya</span>
+                <span className="font-mono">
+                  {botStatus.offlineReady ? 'Faol' : 'Tayyor'} · {botStatus.activeSessionsCount ?? 0} profil · {botStatus.monitoredMessagesCount ?? 0} tekshiruv
+                </span>
+              </div>
             </div>
           ) : (
-            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              Telegram profilingizni 6 yoki 8 xonali kod bilan ulang — kimdandir kelgan xabar, rasm, video, fayl va QR kodlar himoyalanadi.
-            </p>
+            <div className="space-y-1.5">
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                Telegram profilingizni 6 yoki 8 xonali kod bilan ulang — saytdan chiqib ketsangiz ham 24/7 offline rejimda kelgan xabarlar bitta aniq bildirishnoma bilan himoyalanadi.
+              </p>
+              {botStatus.offlineReady && (
+                <p className="text-[11px] font-mono text-emerald-700 dark:text-emerald-300">
+                  Server 24/7 himoyada · {botStatus.activeSessionsCount ?? 0} ta faol profil
+                </p>
+              )}
+            </div>
           )}
 
           <div className="grid grid-cols-2 gap-2">
@@ -1465,7 +1939,7 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
           </button>
         </div>
 
-        {/* Premium Stickers Showcase (6 Stickers) */}
+        {/* Premium Stickers Showcase (15 Stickers) */}
         <div className="liquid-glass rounded-3xl p-5 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
@@ -1475,21 +1949,34 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
               {PREMIUM_STICKERS.length} ta stiker
             </span>
           </div>
-          <div className="grid grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-3 gap-2.5 max-h-[340px] overflow-y-auto pr-1">
             {PREMIUM_STICKERS.map((st) => (
               <button
                 key={st.key}
                 type="button"
                 onClick={() => {
                   setBotView('chat');
-                  onAppendMessage({
-                    id: `st_${Date.now()}_${st.key}`,
-                    sender: 'bot',
-                    title: `Premium Stiker · ${st.label}`,
-                    text: `${st.label} stikeri Telegram bot chatiga yuborildi.`,
-                    stickerPath: st.src,
-                    timestamp: nowTime(),
-                  });
+                  void fetch('/api/bot/send-sticker', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      stickerKey: st.key,
+                      chatId: telegramChatId.trim() || undefined,
+                    }),
+                  })
+                    .then((r) => r.json())
+                    .then((d) => {
+                      onAppendMessage({
+                        id: `st_${Date.now()}_${st.key}`,
+                        sender: 'bot',
+                        title: `Premium Stiker · ${st.label}`,
+                        text: `${st.label} stikeri Telegram bot chatiga yuborildi.`,
+                        stickerPath: st.src,
+                        sentLive: Boolean(d?.sentLive),
+                        timestamp: nowTime(),
+                      });
+                    })
+                    .catch(() => null);
                 }}
                 title={`${st.label} stikerini yuborish`}
                 className="group relative rounded-2xl overflow-hidden border border-white/60 dark:border-white/10 cursor-pointer liquid-transition hover:scale-[1.03]"
