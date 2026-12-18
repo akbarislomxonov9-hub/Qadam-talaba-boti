@@ -1,15 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import { motion } from 'motion/react';
 import {
-  CheckCircle2,
+  Check,
   ChefHat,
   Clock,
   Flame,
-  Send,
-  Sparkles,
+  RotateCcw,
+  ShoppingBag,
   Utensils,
   Wallet,
 } from 'lucide-react';
+import { CookingStudio3D, type CookingCameraPreset } from './CookingStudio3D';
+import { safeFetchJson } from '../utils/safeFetchJson';
 
 export interface StudentMealRecipe {
   id: string;
@@ -22,7 +24,14 @@ export interface StudentMealRecipe {
   category: 'budget10k' | 'quick15' | 'brain';
   imageSrc?: string;
   accentGradient: string;
-  ingredients: Array<{ id: string; label: string; emoji: string; color: string }>;
+  ingredients: Array<{
+    id: string;
+    label: string;
+    emoji: string;
+    color: string;
+    priceUzs: number;
+    choppable?: boolean;
+  }>;
   steps: string[];
 }
 
@@ -39,15 +48,15 @@ export const STUDENT_MEALS: StudentMealRecipe[] = [
     imageSrc: '/src/assets/images/food_talaba_osh_1797589113156.jpg',
     accentGradient: 'from-amber-400/30 via-orange-300/20 to-yellow-200/30',
     ingredients: [
-      { id: 'oil', label: 'Yog‘ & Piyoz', emoji: '🧅', color: '#f59e0b' },
-      { id: 'carrot', label: 'Sabzi', emoji: '🥕', color: '#ea580c' },
-      { id: 'meat', label: 'Tovuq/Go‘sht', emoji: '🍗', color: '#b45309' },
-      { id: 'rice', label: 'Guruch & Zira', emoji: '🍚', color: '#fef3c7' },
+      { id: 'oil', label: 'Yog‘ & Piyoz', emoji: '🧅', color: '#f59e0b', priceUzs: 2500, choppable: true },
+      { id: 'carrot', label: 'Sabzi', emoji: '🥕', color: '#ea580c', priceUzs: 2000, choppable: true },
+      { id: 'meat', label: 'Tovuq/Go‘sht', emoji: '🥩', color: '#b45309', priceUzs: 5000, choppable: true },
+      { id: 'rice', label: 'Guruch & Zira', emoji: '🍚', color: '#fef3c7', priceUzs: 2500, choppable: false },
     ],
     steps: [
-      'Qizigan yog‘da piyoz va sabzini tillarang bo‘lguncha qovuring.',
-      'Tovuq yoki go‘sht bo‘laklari va ozgina suv solib 10 daqiqa qaynating.',
-      'Yuvilgan guruch va zirani solib past olovda 12 daqiqa damlang.',
+      'Do‘kondan piyoz, sabzi, go‘sht va guruchni olib, sabzavotlarni 3D taxtada to‘g‘rang.',
+      'Qizigan yog‘da piyoz, sabzi va go‘shtni qovurib cho‘michda aralashtiring.',
+      'Guruch va zirani solib pishiring va tayyor oshni cho‘michda laganga suzing.',
     ],
   },
   {
@@ -62,22 +71,22 @@ export const STUDENT_MEALS: StudentMealRecipe[] = [
     imageSrc: '/src/assets/images/food_tuxum_makaron_1797589112689.jpg',
     accentGradient: 'from-yellow-300/30 via-amber-200/25 to-emerald-200/20',
     ingredients: [
-      { id: 'pasta', label: 'Makaron', emoji: '🍝', color: '#fbbf24' },
-      { id: 'egg', label: '2 ta Tuxum', emoji: '🥚', color: '#fef08a' },
-      { id: 'cheese', label: 'Pishloq', emoji: '🧀', color: '#f59e0b' },
-      { id: 'herbs', label: 'Ko‘kat & Tuz', emoji: '🌿', color: '#22c55e' },
+      { id: 'pasta', label: 'Makaron', emoji: '🍝', color: '#fbbf24', priceUzs: 3000, choppable: false },
+      { id: 'egg', label: '2 ta Tuxum', emoji: '🥚', color: '#fef08a', priceUzs: 2500, choppable: false },
+      { id: 'cheese', label: 'Pishloq', emoji: '🧀', color: '#f59e0b', priceUzs: 2000, choppable: true },
+      { id: 'herbs', label: 'Ko‘kat & Tuz', emoji: '🌿', color: '#22c55e', priceUzs: 1000, choppable: true },
     ],
     steps: [
-      'Makaronni tuzli suvda 8 daqiqa qaynatib suzib oling.',
-      'Skovorodkada tuxumni qovurib issiq makaron bilan aralashtiring.',
-      'Pishloq va ko‘kat sepib qopqog‘ini 1 daqiqa yopib turing.',
+      'Do‘kondan makaron, tuxum, pishloq va ko‘kat olib, ko‘katlarni taxtada to‘g‘rang.',
+      'Makaronni qozonda qaynatib, tuxumni qovuring va cho‘mich bilan aralashtiring.',
+      'Pishloq va ko‘kat sepib, laganga cho‘michda torting.',
     ],
   },
   {
     id: 'meal_lavash',
     key: 'lavash',
     name: 'Uy Sharoitida Talaba Lavash',
-    subtitle: 'Tashqaridan 2 barobar arzon, mazali va toza',
+    subtitle: 'Haqiqiy 3D pomidor, bodring va tovuqli mazali lavash',
     priceUzs: 14000,
     prepMinutes: 15,
     calories: 520,
@@ -85,15 +94,15 @@ export const STUDENT_MEALS: StudentMealRecipe[] = [
     imageSrc: '/src/assets/images/food_talaba_lavash_1797589115055.jpg',
     accentGradient: 'from-emerald-300/25 via-lime-200/20 to-amber-200/25',
     ingredients: [
-      { id: 'chicken', label: 'Tovuq filesi', emoji: '🥩', color: '#d97706' },
-      { id: 'tomato', label: 'Pomidor', emoji: '🍅', color: '#ef4444' },
-      { id: 'cucumber', label: 'Bodring', emoji: '🥒', color: '#16a34a' },
-      { id: 'lavash', label: 'Lavash & Sous', emoji: '🌯', color: '#fde68a' },
+      { id: 'chicken', label: 'Tovuq filesi', emoji: '🍗', color: '#d97706', priceUzs: 5000, choppable: true },
+      { id: 'tomato', label: 'Pomidor', emoji: '🍅', color: '#ef4444', priceUzs: 3000, choppable: true },
+      { id: 'cucumber', label: 'Bodring', emoji: '🥒', color: '#16a34a', priceUzs: 2000, choppable: true },
+      { id: 'lavash', label: 'Lavash & Sous', emoji: '🌯', color: '#fde68a', priceUzs: 4000, choppable: false },
     ],
     steps: [
-      'Tovuq bo‘laklarini ziravor bilan 7 daqiqa qizartiring.',
-      'Lavash xamiriga sous surtib tovuq, pomidor va bodringni tering.',
-      'Quruq skovorodkada ikki tomonini 2 daqiqa qizdirib torting.',
+      'Do‘kondan pomidor, bodring, tovuq va lavash olib, taxtada pichoq bilan to‘g‘rang.',
+      'Tovuq bo‘laklarini ziravor bilan qizartirib, sabzavotlar bilan aralashtiring.',
+      'Lavashga o‘rab qizdiring va laganga tortib bering.',
     ],
   },
   {
@@ -108,15 +117,15 @@ export const STUDENT_MEALS: StudentMealRecipe[] = [
     imageSrc: '/src/assets/images/food_nonushta_ovsiyanka_1797589114139.jpg',
     accentGradient: 'from-sky-300/25 via-amber-200/20 to-orange-200/25',
     ingredients: [
-      { id: 'oats', label: 'Suli yormasi', emoji: '🥣', color: '#f3e8d2' },
-      { id: 'milk', label: 'Sut / Suv', emoji: '🥛', color: '#f8fafc' },
-      { id: 'banana', label: 'Banan', emoji: '🍌', color: '#facc15' },
-      { id: 'honey', label: 'Asal', emoji: '🍯', color: '#d97706' },
+      { id: 'oats', label: 'Suli yormasi', emoji: '🥣', color: '#f3e8d2', priceUzs: 2000, choppable: false },
+      { id: 'milk', label: 'Sut / Suv', emoji: '🥛', color: '#f8fafc', priceUzs: 1500, choppable: false },
+      { id: 'banana', label: 'Banan', emoji: '🍌', color: '#facc15', priceUzs: 2000, choppable: true },
+      { id: 'honey', label: 'Asal', emoji: '🍯', color: '#d97706', priceUzs: 1500, choppable: false },
     ],
     steps: [
-      'Sut yoki suvni qaynatib 80g suli yormasini soling.',
-      'Past olovda 4-5 daqiqa quyulguncha aralashtiring.',
-      'Banan bo‘laklari va bir qoshiq asal bilan bezating.',
+      'Do‘kondan suli, sut, banan va asal oling; bananni taxtada parrak qilib to‘g‘rang.',
+      'Qozonda sut va sulini past olovda quyulguncha cho‘michda aralashtiring.',
+      'Banan bo‘laklari va asal bilan laganga suzing.',
     ],
   },
   {
@@ -130,15 +139,15 @@ export const STUDENT_MEALS: StudentMealRecipe[] = [
     category: 'budget10k',
     accentGradient: 'from-amber-500/25 via-orange-300/20 to-emerald-300/20',
     ingredients: [
-      { id: 'buckwheat', label: 'Grechka', emoji: '🌾', color: '#92400e' },
-      { id: 'onion', label: 'Piyoz', emoji: '🧅', color: '#fbbf24' },
-      { id: 'fillet', label: 'Tovuq', emoji: '🍗', color: '#ea580c' },
-      { id: 'butter', label: 'Sariyog‘', emoji: '🧈', color: '#fde047' },
+      { id: 'buckwheat', label: 'Grechka', emoji: '🌾', color: '#92400e', priceUzs: 3000, choppable: false },
+      { id: 'onion', label: 'Piyoz', emoji: '🧅', color: '#fbbf24', priceUzs: 1500, choppable: true },
+      { id: 'fillet', label: 'Tovuq', emoji: '🍗', color: '#ea580c', priceUzs: 4000, choppable: true },
+      { id: 'butter', label: 'Sariyog‘', emoji: '🧈', color: '#fde047', priceUzs: 1500, choppable: false },
     ],
     steps: [
-      'Grechkani 1:2 suv nisbatida 12 daqiqa qaynatib pishiring.',
-      'Skovorodkada piyoz va tovuqni 6 daqiqa qovuring.',
-      'Bir bo‘lak sariyog‘ bilan aralashtirib issiq torting.',
+      'Do‘kondan grechka, piyoz, tovuq va sariyog‘ olib, piyoz va tovuqni to‘g‘rang.',
+      'Qozonda piyoz va tovuqni qovurib, grechkani solib cho‘michda aralashtiring.',
+      'Sariyog‘ qo‘shib pishgach laganga cho‘michda torting.',
     ],
   },
   {
@@ -152,15 +161,15 @@ export const STUDENT_MEALS: StudentMealRecipe[] = [
     category: 'quick15',
     accentGradient: 'from-emerald-400/25 via-teal-300/20 to-sky-200/20',
     ingredients: [
-      { id: 'potato', label: '2 ta Kartoshka', emoji: '🥔', color: '#d6b27e' },
-      { id: 'carrot2', label: 'Sabzi & Piyoz', emoji: '🥕', color: '#f97316' },
-      { id: 'greens', label: 'Rayhon & Ko‘kat', emoji: '🌿', color: '#16a34a' },
-      { id: 'yogurt', label: 'Qatiq', emoji: '🥛', color: '#f1f5f9' },
+      { id: 'potato', label: '2 ta Kartoshka', emoji: '🥔', color: '#d6b27e', priceUzs: 2500, choppable: true },
+      { id: 'carrot2', label: 'Sabzi & Piyoz', emoji: '🥕', color: '#f97316', priceUzs: 2000, choppable: true },
+      { id: 'greens', label: 'Rayhon & Ko‘kat', emoji: '🌿', color: '#16a34a', priceUzs: 1500, choppable: true },
+      { id: 'yogurt', label: 'Qatiq', emoji: '🥛', color: '#f1f5f9', priceUzs: 2000, choppable: false },
     ],
     steps: [
-      'Mayda to‘g‘ralgan kartoshka, sabzi va piyozni suvda 12 daqiqa qaynating.',
-      'Tuz va murch solib past olovda yumshating.',
-      'Kosaga suzib qatiq va ko‘kat qo‘shing.',
+      'Do‘kondan kartoshka, sabzi, rayhon va qatiq olib, taxtada kubik qilib to‘g‘rang.',
+      'Qozonda barcha sabzavotlarni tuzli suvda qaynatib cho‘michda aralashtiring.',
+      'Issiq sho‘rvani cho‘mich bilan laganga suzib qatiq va ko‘kat qo‘shing.',
     ],
   },
 ];
@@ -179,33 +188,63 @@ export function StudentFoodSection({
   onRecipeSentToBot,
 }: StudentFoodSectionProps) {
   const [filter, setFilter] = useState<'all' | 'budget10k' | 'quick15' | 'brain'>('all');
-  const [dailyBudget, setDailyBudget] = useState<number>(25000);
-  const [selectedMeal, setSelectedMeal] = useState<StudentMealRecipe>(STUDENT_MEALS[0]);
+  const [budgetInput, setBudgetInput] = useState<string>('25000');
+  const [selectedMeal, setSelectedMeal] = useState<StudentMealRecipe>(STUDENT_MEALS[2]); // Start on Lavash so user immediately sees 3D Tomato or switch anytime!
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
 
-  // Live Interactive Cooking Studio State
-  const [heatLevel, setHeatLevel] = useState<HeatLevel>(2);
+  // Full 3D Store -> Chop -> Cook -> Cho'mich Serve State
+  const [boughtIngredients, setBoughtIngredients] = useState<string[]>([
+    STUDENT_MEALS[2].ingredients[1].id, // Pre-stock fresh tomato on cutting board so 3D Tomato is immediately visible!
+  ]);
+  const [choppedIngredients, setChoppedIngredients] = useState<string[]>([]);
   const [addedIngredients, setAddedIngredients] = useState<string[]>([]);
+  const [activeBoardIngId, setActiveBoardIngId] = useState<string | null>(
+    STUDENT_MEALS[2].ingredients[1].id
+  );
+  const [heatLevel, setHeatLevel] = useState<HeatLevel>(2);
   const [cookingProgress, setCookingProgress] = useState<number>(0);
   const [stirCount, setStirCount] = useState<number>(0);
-  const [isStirring, setIsStirring] = useState<boolean>(false);
+  const [chopCount, setChopCount] = useState<number>(0);
   const [servedDishName, setServedDishName] = useState<string | null>(null);
   const [sendingRecipe, setSendingRecipe] = useState<boolean>(false);
+  const [studioNotice, setStudioNotice] = useState<string | null>(null);
+  const [cameraJump, setCameraJump] = useState<{
+    preset: CookingCameraPreset;
+    nonce: number;
+  } | null>(null);
+
+  const dailyBudget = Math.max(0, Number(budgetInput.replace(/\D/g, '')) || 0);
+
+  const spentUzs = useMemo(() => {
+    return boughtIngredients.reduce((sum, id) => {
+      const found = selectedMeal.ingredients.find((ing) => ing.id === id);
+      return sum + (found ? found.priceUzs : 0);
+    }, 0);
+  }, [boughtIngredients, selectedMeal.ingredients]);
+
+  const remainingBudgetUzs = dailyBudget - spentUzs;
 
   const selectMealForStudio = (meal: StudentMealRecipe) => {
     setSelectedMeal(meal);
+    const firstChoppable = meal.ingredients.find((i) => i.choppable) || meal.ingredients[0];
+    const autoStock = remainingBudgetUzs >= firstChoppable.priceUzs || dailyBudget >= firstChoppable.priceUzs;
+    setBoughtIngredients(autoStock ? [firstChoppable.id] : []);
+    setActiveBoardIngId(autoStock ? firstChoppable.id : null);
+    setChoppedIngredients([]);
     setAddedIngredients([]);
     setCookingProgress(0);
     setStirCount(0);
     setServedDishName(null);
     setHeatLevel(2);
+    setStudioNotice(null);
+    setCameraJump({ preset: 'hero', nonce: Date.now() });
   };
 
-  // Smooth real-time cooking progress based on stove flame + ingredients + stirring
+  // Real-time cooking progress when ingredients are in pot & burner is on
   useEffect(() => {
     if (heatLevel === 0 || addedIngredients.length === 0 || cookingProgress >= 100) return;
     const ratePerTick =
-      heatLevel * 1.4 * (addedIngredients.length / selectedMeal.ingredients.length);
+      heatLevel * 1.55 * (addedIngredients.length / selectedMeal.ingredients.length);
     const id = setInterval(() => {
       setCookingProgress((prev) => {
         if (prev >= 100) return 100;
@@ -215,25 +254,153 @@ export function StudentFoodSection({
     return () => clearInterval(id);
   }, [heatLevel, addedIngredients.length, selectedMeal.ingredients.length, cookingProgress]);
 
-  const handleAddIngredient = (ingId: string) => {
+  const buyIngredientFromStore = (ingId: string) => {
+    const ing = selectedMeal.ingredients.find((i) => i.id === ingId);
+    if (!ing) return false;
+    if (boughtIngredients.includes(ingId)) {
+      setActiveBoardIngId(ingId);
+      return true;
+    }
+    if (remainingBudgetUzs < ing.priceUzs) {
+      setStudioNotice(
+        `Byudjet yetarli emas: ${ing.label} (${ing.priceUzs.toLocaleString('uz-UZ')} so‘m) uchun yuqoridan byudjetingizni oshiring.`
+      );
+      return false;
+    }
+    setStudioNotice(`${ing.emoji} ${ing.label} 3D Do‘kondan olindi (−${ing.priceUzs.toLocaleString('uz-UZ')} so‘m)!`);
+    setBoughtIngredients((p) => [...p, ingId]);
+    setActiveBoardIngId(ingId);
+    setServedDishName(null);
+    setCameraJump({ preset: ing.choppable ? 'chop' : 'hero', nonce: Date.now() });
+    return true;
+  };
+
+  const chopActiveOrTargetIngredient = (ingId?: string) => {
+    const targetId =
+      ingId ||
+      activeBoardIngId ||
+      boughtIngredients.find((id) => {
+        const meta = selectedMeal.ingredients.find((m) => m.id === id);
+        return meta?.choppable && !choppedIngredients.includes(id);
+      });
+    if (!targetId) {
+      setStudioNotice('Avval 3D Do‘kondan to‘g‘raladigan masalliq oling (masalan Pomidor yoki Sabzi).');
+      return;
+    }
+    const meta = selectedMeal.ingredients.find((i) => i.id === targetId);
+    setActiveBoardIngId(targetId);
+    setChopCount((c) => c + 1);
+    if (!choppedIngredients.includes(targetId)) {
+      setChoppedIngredients((p) => [...p, targetId]);
+      setStudioNotice(`🔪 ${meta?.emoji || ''} ${meta?.label || 'Masalliq'} 3D taxtada mayda to‘g‘raldi! Endi qozonga soling.`);
+    }
+  };
+
+  const dropIngredientInPot = (ingId: string) => {
     setServedDishName(null);
     setAddedIngredients((prev) => (prev.includes(ingId) ? prev : [...prev, ingId]));
-    setCookingProgress((p) => Math.min(100, p + 8));
+    setCookingProgress((p) => Math.min(100, p + 12));
+    if (activeBoardIngId === ingId) {
+      const nextOnBoard = boughtIngredients.find((b) => b !== ingId && !addedIngredients.includes(b));
+      setActiveBoardIngId(nextOnBoard || null);
+    }
+    setCameraJump({ preset: 'hero', nonce: Date.now() });
+  };
+
+  // Smart pipeline click per ingredient: Buy -> Chop -> Add to Pot
+  const handleIngredientAction = (ingId: string) => {
+    const ing = selectedMeal.ingredients.find((i) => i.id === ingId);
+    if (!ing) return;
+    if (addedIngredients.includes(ingId)) {
+      setCameraJump({ preset: 'top', nonce: Date.now() });
+      return;
+    }
+    if (!boughtIngredients.includes(ingId)) {
+      buyIngredientFromStore(ingId);
+      return;
+    }
+    if (ing.choppable && !choppedIngredients.includes(ingId)) {
+      chopActiveOrTargetIngredient(ingId);
+      return;
+    }
+    dropIngredientInPot(ingId);
+  };
+
+  // Quick 3D Market Raycast click (buys matching ingredient or next unbought item in current recipe)
+  const handleQuickMarketBuy = (clickedMarketId: string) => {
+    const exact = selectedMeal.ingredients.find((i) => i.id === clickedMarketId);
+    if (exact && !boughtIngredients.includes(exact.id)) {
+      buyIngredientFromStore(exact.id);
+      return;
+    }
+    const nextUnbought = selectedMeal.ingredients.find((i) => !boughtIngredients.includes(i.id));
+    if (nextUnbought) {
+      buyIngredientFromStore(nextUnbought.id);
+    } else {
+      setStudioNotice('Bu taom uchun barcha masalliqlar allaqachon do‘kondan olingan!');
+    }
+  };
+
+  // Buy all remaining ingredients for selected meal
+  const handleBuyAllFromStore = () => {
+    const unbought = selectedMeal.ingredients.filter((i) => !boughtIngredients.includes(i.id));
+    if (unbought.length === 0) {
+      setStudioNotice('Barcha kerakli masalliqlar savatingizda tayyor!');
+      return;
+    }
+    const neededCost = unbought.reduce((s, i) => s + i.priceUzs, 0);
+    if (remainingBudgetUzs < neededCost) {
+      setStudioNotice(
+        `Hammasini olish uchun yana ${(neededCost - remainingBudgetUzs).toLocaleString('uz-UZ')} so‘m byudjet yetishmayapti.`
+      );
+      return;
+    }
+    setBoughtIngredients(selectedMeal.ingredients.map((i) => i.id));
+    const firstChop = unbought.find((i) => i.choppable) || unbought[0];
+    setActiveBoardIngId(firstChop.id);
+    setStudioNotice(
+      `🛒 Barcha ${unbought.length} ta masalliq 3D Do‘kondan olindi (−${neededCost.toLocaleString('uz-UZ')} so‘m)!`
+    );
+    setCameraJump({ preset: 'chop', nonce: Date.now() });
+  };
+
+  // Chop all bought items and drop into pot
+  const handleChopAndCookAll = () => {
+    if (boughtIngredients.length === 0) {
+      handleBuyAllFromStore();
+      return;
+    }
+    setChopCount((c) => c + 1);
+    setChoppedIngredients((prev) => Array.from(new Set([...prev, ...boughtIngredients])));
+    setAddedIngredients((prev) => Array.from(new Set([...prev, ...boughtIngredients])));
+    setCookingProgress((p) => Math.max(p, 52));
+    setCameraJump({ preset: 'hero', nonce: Date.now() });
+    setStudioNotice('🔪 Masalliqlar to‘g‘raldi va 3D Qozonda pishirilmoqda!');
+  };
+
+  const handleResetStudio = () => {
+    setBoughtIngredients([]);
+    setChoppedIngredients([]);
+    setAddedIngredients([]);
+    setActiveBoardIngId(null);
+    setCookingProgress(0);
+    setStirCount(0);
+    setServedDishName(null);
+    setStudioNotice('Qozon tozalandi va sarflangan byudjet qaytarildi.');
   };
 
   const handleStirPan = () => {
-    setIsStirring(true);
     setStirCount((c) => c + 1);
     if (addedIngredients.length > 0 && heatLevel > 0) {
-      setCookingProgress((p) => Math.min(100, p + 12));
+      setCookingProgress((p) => Math.min(100, p + 15));
     }
-    setTimeout(() => setIsStirring(false), 620);
   };
 
   const handleServeDish = () => {
     if (cookingProgress < 95) return;
     setServedDishName(selectedMeal.name);
-    onEarnXp(15, `${selectedMeal.name} pishirildi`);
+    setStudioNotice(`🍽️ ${selectedMeal.name} 3D cho‘michda o‘zbekcha laganga suzildi!`);
+    onEarnXp(15, `${selectedMeal.name} 3D laganda tortildi`);
   };
 
   const handleSendRecipeToTelegram = async () => {
@@ -241,13 +408,13 @@ export function StudentFoodSection({
     const recipeText = [
       `💰 Narxi: ~${selectedMeal.priceUzs.toLocaleString('uz-UZ')} so‘m · ⏱️ ${selectedMeal.prepMinutes} daq · 🔥 ${selectedMeal.calories} kkal`,
       '',
-      `Masalliqlar: ${selectedMeal.ingredients.map((i) => `${i.emoji} ${i.label}`).join(', ')}`,
+      `Masalliqlar: ${selectedMeal.ingredients.map((i) => `${i.emoji} ${i.label} (${i.priceUzs.toLocaleString('uz-UZ')} so‘m)`).join(', ')}`,
       '',
       ...selectedMeal.steps.map((st, idx) => `${idx + 1}. ${st}`),
     ].join('\n');
 
     try {
-      const res = await fetch('/api/bot/send-food', {
+      const result = await safeFetchJson<{ post?: { sentLive?: boolean } }>('/api/bot/send-food', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -256,8 +423,7 @@ export function StudentFoodSection({
           chatId: telegramChatId.trim() || undefined,
         }),
       });
-      const data = await res.json();
-      onRecipeSentToBot?.(selectedMeal.name, recipeText, Boolean(data?.post?.sentLive));
+      onRecipeSentToBot?.(selectedMeal.name, recipeText, Boolean(result.data?.post?.sentLive));
     } finally {
       setSendingRecipe(false);
     }
@@ -274,89 +440,178 @@ export function StudentFoodSection({
     [dailyBudget]
   );
 
-  const isSimmering = heatLevel > 0 && addedIngredients.length > 0;
-  const heatLabels: Record<HeatLevel, string> = {
-    0: 'O‘chirilgan',
-    1: 'Past olov',
-    2: 'O‘rta olov',
-    3: 'Baland olov',
-  };
+  const activeStepIndex = cookingProgress >= 80 ? 2 : addedIngredients.length > 0 ? 1 : 0;
 
   return (
     <section
       id="ovqat-bolimi"
-      className="liquid-glass rounded-[32px] p-5 sm:p-8 space-y-6 scroll-mt-28"
+      className="liquid-glass rounded-[32px] p-5 sm:p-8 space-y-6 scroll-mt-28 min-w-0 overflow-hidden"
     >
-      {/* Header + Daily Budget Calculator */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
+      {/* Header + Numeric Budget Input & Live Balance Tracker */}
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200/60 dark:border-white/10 pb-5">
+        <div className="max-w-2xl">
+          <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center gap-2.5">
             <ChefHat className="w-6 h-6 text-amber-500 shrink-0" />
-            Talaba Ovqat &amp; Jonli Oshxona Studiyasi
+            Talaba Ovqat · 3D Do‘kon & Oshxona Studiyasi
           </h2>
-          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-1">
-            Talabalar cho‘ntagiga mos arzon retseptlar va haqiqiy qiziyotgan qozon, bug‘, pufakchalar bilan interaktiv pishirish maydoni.
+          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
+            Byudjetingizni kiriting, 3D Do‘kondan haqiqiy masalliqlarni (pomidor, sabzi, go‘sht, tuxum) oling, taxtada pichoq bilan to‘g‘rang va cho‘michda suzing.
           </p>
         </div>
 
-        {/* Budget Planner Widget */}
-        <div className="liquid-glass-subtle rounded-2xl px-4 py-2.5 flex items-center gap-3">
-          <Wallet className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-          <div className="text-xs">
-            <div className="flex items-center gap-2">
-              <span className="text-slate-600 dark:text-slate-300">Kunlik ovqat byudjeti:</span>
-              <span className="font-mono font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
-                {dailyBudget.toLocaleString('uz-UZ')} so‘m
-              </span>
-            </div>
-            <div className="flex items-center gap-2 mt-1">
-              <input
-                type="range"
-                min={7000}
-                max={35000}
-                step={1000}
-                value={dailyBudget}
-                onChange={(e) => setDailyBudget(Number(e.target.value))}
-                className="w-28 accent-emerald-600 cursor-pointer"
-                aria-label="Kunlik ovqat byudjeti"
-              />
-              <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                {budgetFitsMeals} ta taom sig‘adi
-              </span>
-            </div>
+        {/* Real Budget Input Control */}
+        <div className="w-full sm:w-auto px-4 py-3 rounded-2xl bg-white/80 dark:bg-slate-900/70 border border-slate-200/70 dark:border-white/10 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+            <label
+              htmlFor="student-food-budget"
+              className="font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5"
+            >
+              <Wallet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              Byudjet kiriting (so‘m):
+            </label>
+            <span className="font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400">
+              {budgetFitsMeals} ta taom mos
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              id="student-food-budget"
+              type="number"
+              min={0}
+              max={500000}
+              step={1000}
+              value={budgetInput}
+              onChange={(e) => setBudgetInput(e.target.value)}
+              className="w-36 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-white/15 font-mono font-bold text-sm tabular-nums text-slate-900 dark:text-white"
+            />
+            {[10000, 20000, 35000, 50000].map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => setBudgetInput(String(preset))}
+                className={`px-2.5 py-1.5 rounded-xl text-[11px] font-mono font-semibold cursor-pointer ${
+                  dailyBudget === preset
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                {(preset / 1000).toFixed(0)}k
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center justify-between text-[11px] font-mono tabular-nums pt-0.5">
+            <span className="text-slate-500 dark:text-slate-400">
+              Sarflandi: <strong className="text-amber-600 dark:text-amber-400">{spentUzs.toLocaleString('uz-UZ')}</strong>
+            </span>
+            <span className={remainingBudgetUzs >= 0 ? 'text-emerald-600 dark:text-emerald-400 font-bold' : 'text-rose-500 font-bold'}>
+              Qoldiq: {remainingBudgetUzs.toLocaleString('uz-UZ')} so‘m
+            </span>
           </div>
         </div>
       </div>
 
-      {/* Category Filter Tabs */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-        {(
-          [
-            ['all', 'Barchasi (6)'],
-            ['budget10k', '10 ming so‘mgacha'],
-            ['quick15', '15 daq gacha'],
-            ['brain', 'Imtihon energiyasi'],
-          ] as const
-        ).map(([fId, fLabel]) => (
+      {/* Category Filter + Quick Market & Chopping Actions */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(
+            [
+              ['all', 'Barchasi (6)'],
+              ['budget10k', '10 ming so‘mgacha'],
+              ['quick15', '15 daq gacha'],
+              ['brain', 'Imtihon energiyasi'],
+            ] as const
+          ).map(([fId, fLabel]) => (
+            <button
+              key={fId}
+              type="button"
+              onClick={() => setFilter(fId)}
+              className={`min-h-[40px] px-3.5 py-2 rounded-2xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                filter === fId
+                  ? 'liquid-glass-azure text-white'
+                  : 'bg-white/75 dark:bg-slate-900/60 text-slate-700 dark:text-slate-200 border border-slate-200/70 dark:border-white/10 hover:bg-white'
+              }`}
+            >
+              {fLabel}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
           <button
-            key={fId}
             type="button"
-            onClick={() => setFilter(fId)}
-            className={`min-h-[42px] px-4 py-2 rounded-2xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
-              filter === fId
-                ? 'liquid-glass-azure text-white'
-                : 'liquid-glass-subtle text-slate-700 dark:text-slate-200 hover:bg-white/80 dark:hover:bg-slate-800/80'
-            }`}
+            onClick={handleBuyAllFromStore}
+            className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
           >
-            {fLabel}
+            <ShoppingBag className="w-3.5 h-3.5" />
+            Do‘kondan hamma masalliqni olish
           </button>
-        ))}
+          <button
+            type="button"
+            onClick={handleChopAndCookAll}
+            className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-800 dark:text-amber-300 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+          >
+            <Utensils className="w-3.5 h-3.5" />
+            To‘g‘rab Qozonga solish
+          </button>
+          <button
+            type="button"
+            onClick={handleResetStudio}
+            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-200/75 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            Tozalash
+          </button>
+        </div>
       </div>
 
-      {/* Split Layout: Affordable Recipe Cards + Animated Cooking Stove Studio */}
+      {studioNotice && (
+        <div className="px-4 py-2.5 rounded-2xl bg-amber-500/15 border border-amber-500/35 text-xs font-semibold text-amber-900 dark:text-amber-200 flex items-center justify-between gap-3">
+          <span>{studioNotice}</span>
+          <button
+            type="button"
+            onClick={() => setStudioNotice(null)}
+            className="text-[11px] opacity-75 hover:opacity-100 cursor-pointer shrink-0"
+          >
+            Yopish
+          </button>
+        </div>
+      )}
+
+      {/* HERO CENTERPIECE: Real Three.js 3D Market + Cutting Board + Qozon Studio */}
+      <CookingStudio3D
+        mealKey={selectedMeal.key}
+        mealName={selectedMeal.name}
+        mealSubtitle={selectedMeal.subtitle}
+        priceUzs={selectedMeal.priceUzs}
+        remainingBudgetUzs={remainingBudgetUzs}
+        prepMinutes={selectedMeal.prepMinutes}
+        calories={selectedMeal.calories}
+        ingredients={selectedMeal.ingredients}
+        boughtIngredients={boughtIngredients}
+        choppedIngredients={choppedIngredients}
+        addedIngredients={addedIngredients}
+        activeBoardIngId={activeBoardIngId}
+        heatLevel={heatLevel}
+        cookingProgress={cookingProgress}
+        stirTriggerCount={stirCount}
+        chopTriggerCount={chopCount}
+        servedDishName={servedDishName}
+        sendingRecipe={sendingRecipe}
+        requestedCameraPreset={cameraJump}
+        onIngredientAction={handleIngredientAction}
+        onQuickMarketBuy={handleQuickMarketBuy}
+        onBoardChopClick={() => chopActiveOrTargetIngredient()}
+        onSetHeatLevel={setHeatLevel}
+        onStirPan={handleStirPan}
+        onServeDish={handleServeDish}
+        onSendRecipeToTelegram={() => void handleSendRecipeToTelegram()}
+      />
+
+      {/* Dish Gallery + Synchronized Culinary Steps */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-        {/* Left: Student Budget Meals Grid */}
-        <div className="xl:col-span-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="xl:col-span-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 min-w-0">
           {filteredMeals.map((meal) => {
             const active = selectedMeal.id === meal.id;
             const imgFailed = failedImages[meal.id];
@@ -365,18 +620,18 @@ export function StudentFoodSection({
             return (
               <motion.button
                 key={meal.id}
-                whileHover={{ y: -3 }}
+                whileHover={{ y: -2 }}
                 whileTap={{ scale: 0.99 }}
                 type="button"
                 onClick={() => selectMealForStudio(meal)}
-                className={`text-left rounded-3xl overflow-hidden transition-all cursor-pointer flex flex-col ${
+                className={`text-left rounded-2xl overflow-hidden transition-all cursor-pointer flex flex-col min-w-0 ${
                   active
-                    ? 'liquid-glass ring-2 ring-amber-500 shadow-lg'
-                    : 'liquid-glass-subtle hover:bg-white/80 dark:hover:bg-slate-900/70'
+                    ? 'bg-white dark:bg-slate-900 ring-2 ring-amber-500 shadow-lg'
+                    : 'bg-white/75 dark:bg-slate-900/60 border border-slate-200/70 dark:border-white/10 hover:bg-white dark:hover:bg-slate-900'
                 }`}
               >
                 <div
-                  className={`relative h-32 w-full overflow-hidden bg-gradient-to-br ${meal.accentGradient}`}
+                  className={`relative h-28 w-full overflow-hidden bg-gradient-to-br ${meal.accentGradient}`}
                 >
                   {meal.imageSrc && !imgFailed ? (
                     <img
@@ -388,14 +643,14 @@ export function StudentFoodSection({
                     />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center">
-                      <div className="flex items-center gap-2 text-3xl">
+                      <div className="flex items-center gap-2 text-2xl">
                         {meal.ingredients.slice(0, 3).map((ing) => (
                           <span key={ing.id}>{ing.emoji}</span>
                         ))}
                       </div>
                     </div>
                   )}
-                  <div className="absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-slate-950/80 to-transparent flex items-end justify-between p-3 text-white">
+                  <div className="absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-slate-950/85 to-transparent flex items-end justify-between p-2.5 text-white">
                     <span className="text-xs font-mono font-bold tabular-nums">
                       ~{meal.priceUzs.toLocaleString('uz-UZ')} so‘m
                     </span>
@@ -406,7 +661,7 @@ export function StudentFoodSection({
                   </div>
                 </div>
 
-                <div className="p-3.5 space-y-1 flex-1 flex flex-col justify-between">
+                <div className="p-3 space-y-1 flex-1 flex flex-col justify-between">
                   <div>
                     <h3 className="text-sm font-bold text-slate-900 dark:text-white leading-snug">
                       {meal.name}
@@ -415,18 +670,18 @@ export function StudentFoodSection({
                       {meal.subtitle}
                     </p>
                   </div>
-                  <div className="flex items-center justify-between pt-2 text-[11px]">
-                    <span className="font-mono text-slate-500 dark:text-slate-400">
-                      {meal.calories} kkal
-                    </span>
+                  <div className="flex items-center justify-between pt-2 text-[11px] font-mono tabular-nums">
+                    <span className="text-slate-500 dark:text-slate-400">{meal.calories} kkal</span>
                     <span
                       className={`font-semibold ${
-                        affordable
+                        active
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : affordable
                           ? 'text-emerald-600 dark:text-emerald-400'
-                          : 'text-amber-600 dark:text-amber-400'
+                          : 'text-rose-500 dark:text-rose-400'
                       }`}
                     >
-                      {active ? '🔥 Pishirilmoqda' : affordable ? 'Byudjetga mos' : 'Qimmatroq'}
+                      {active ? '3D Studiyada' : affordable ? 'Byudjetga mos' : 'Byudjetdan oshiq'}
                     </span>
                   </div>
                 </div>
@@ -435,323 +690,57 @@ export function StudentFoodSection({
           })}
         </div>
 
-        {/* Right: Realistic Animated Cooking Studio ("Jonli Oshxona Studiyasi") */}
-        <div className="xl:col-span-6 liquid-glass-subtle rounded-3xl p-5 sm:p-6 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-amber-600 dark:text-amber-400">
-                Jonli Oshxona Studiyasi
-              </p>
-              <h3 className="text-lg font-bold text-slate-900 dark:text-white">
-                {selectedMeal.name}
-              </h3>
-            </div>
-            <div className="text-right">
-              <p className="text-xs font-mono font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
-                Tayyor: {Math.round(cookingProgress)}%
-              </p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Aralashtirish: {stirCount} marta
-              </p>
-            </div>
+        {/* Step-by-Step Culinary Guide */}
+        <div className="xl:col-span-4 border-t xl:border-t-0 xl:border-l border-slate-200/70 dark:border-white/10 pt-4 xl:pt-0 xl:pl-6 space-y-4 min-w-0">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Flame className="w-4 h-4 text-orange-500" />
+              Tayyorlash bosqichlari
+            </h3>
+            <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+              {boughtIngredients.length}/{selectedMeal.ingredients.length} olindi · {addedIngredients.length} qozonda
+            </span>
           </div>
 
-          {/* Animated Pot / Frying Pan Over Gas Flame */}
-          <div className="relative h-64 rounded-3xl bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 overflow-hidden border border-white/10 flex flex-col items-center justify-end pb-6 px-4">
-            {/* Soft Ambient Stove Glow */}
-            <div
-              className="pointer-events-none absolute bottom-4 w-56 h-24 rounded-full blur-2xl transition-opacity duration-300"
-              style={{
-                background:
-                  heatLevel === 3
-                    ? 'radial-gradient(circle, rgba(251,146,60,0.55), rgba(56,189,248,0.2))'
-                    : 'radial-gradient(circle, rgba(56,189,248,0.45), rgba(245,158,11,0.18))',
-                opacity: heatLevel === 0 ? 0 : 0.4 + heatLevel * 0.2,
-              }}
-            />
+          <ol className="space-y-3">
+            {selectedMeal.steps.map((stepText, idx) => {
+              const done =
+                (idx === 0 && boughtIngredients.length >= 2) ||
+                (idx === 1 && cookingProgress >= 65) ||
+                (idx === 2 && Boolean(servedDishName));
+              const active = idx === activeStepIndex && !done;
 
-            {/* Rising Steam Wisps (Composite-only transform + opacity animations) */}
-            <div className="pointer-events-none relative w-52 h-24 -mb-4">
-              {isSimmering &&
-                [0, 1, 2, 3].map((idx) => (
-                  <motion.div
-                    key={`steam_${idx}_${heatLevel}`}
-                    initial={{ opacity: 0, y: 18, scale: 0.7 }}
-                    animate={{
-                      opacity: [0, 0.45, 0],
-                      y: [16, -42],
-                      x: [0, idx % 2 === 0 ? -12 : 12, 0],
-                      scale: [0.7, 1.35],
-                    }}
-                    transition={{
-                      duration: Math.max(1.2, 2.6 - heatLevel * 0.35),
-                      repeat: Infinity,
-                      delay: idx * 0.45,
-                      ease: 'easeOut',
-                    }}
-                    className="absolute bottom-0 rounded-full bg-white/25 blur-md"
-                    style={{
-                      left: `${20 + idx * 20}%`,
-                      width: 26,
-                      height: 36,
-                    }}
-                  />
-                ))}
-            </div>
-
-            {/* Pan + Dropping Ingredients + Wooden Spoon Stir */}
-            <div className="relative flex flex-col items-center">
-              {/* Wooden Stirring Spoon */}
-              <motion.div
-                animate={
-                  isStirring
-                    ? { rotate: [-14, 18, -16, 12, 0], x: [-14, 16, -12, 0] }
-                    : { rotate: -14, x: 0 }
-                }
-                transition={{ duration: 0.58, ease: 'easeInOut' }}
-                className="pointer-events-none absolute -top-11 right-4 z-20 origin-bottom"
-              >
-                <div className="w-3 h-16 rounded-full bg-gradient-to-b from-amber-600 to-amber-800 shadow-lg border border-amber-400/30" />
-              </motion.div>
-
-              {/* Cooking Pan Bowl */}
-              <motion.div
-                animate={
-                  isSimmering && heatLevel >= 2
-                    ? { y: [0, -1, 0, -0.8, 0] }
-                    : { y: 0 }
-                }
-                transition={{ duration: 0.45, repeat: Infinity }}
-                className="relative z-10 flex items-center"
-              >
-                {/* Left Handle */}
-                <div className="w-12 h-3 rounded-l-full bg-gradient-to-r from-slate-700 to-slate-600 border border-white/10 -mr-1" />
-
-                {/* Pan Interior */}
-                <div className="relative w-52 h-16 rounded-b-[28px] rounded-t-xl bg-gradient-to-b from-slate-700 via-slate-800 to-slate-900 border-2 border-slate-500/70 shadow-2xl overflow-hidden flex items-center justify-center">
-                  {/* Sizzling Broth / Oil Layer */}
-                  {addedIngredients.length > 0 && (
-                    <div
-                      className="absolute inset-x-1 bottom-1 top-3 rounded-b-[22px] transition-all duration-500"
-                      style={{
-                        background:
-                          cookingProgress > 75
-                            ? 'linear-gradient(180deg, rgba(245,158,11,0.55), rgba(180,83,9,0.85))'
-                            : 'linear-gradient(180deg, rgba(251,191,36,0.35), rgba(217,119,6,0.65))',
-                      }}
-                    />
-                  )}
-
-                  {/* Added Ingredients Inside Pan */}
-                  <div className="relative z-10 flex items-center justify-center gap-2 px-3">
-                    <AnimatePresence>
-                      {addedIngredients.map((id) => {
-                        const ing = selectedMeal.ingredients.find((x) => x.id === id);
-                        if (!ing) return null;
-                        return (
-                          <motion.span
-                            key={id}
-                            initial={{ y: -56, scale: 0.5, opacity: 0 }}
-                            animate={{
-                              y: isSimmering ? [0, -3, 0] : 0,
-                              scale: 1,
-                              opacity: 1,
-                              rotate: isStirring ? [0, 180, 360] : 0,
-                            }}
-                            transition={{
-                              y: isSimmering
-                                ? { duration: 0.7, repeat: Infinity, ease: 'easeInOut' }
-                                : { type: 'spring', stiffness: 320, damping: 18 },
-                              rotate: { duration: 0.5 },
-                            }}
-                            className="text-2xl drop-shadow"
-                          >
-                            {ing.emoji}
-                          </motion.span>
-                        );
-                      })}
-                    </AnimatePresence>
-                    {addedIngredients.length === 0 && (
-                      <span className="text-[11px] text-slate-300 font-medium">
-                        Pastdagi masalliqlarni qozonga tashlang
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Sizzling Bubbles */}
-                  {isSimmering &&
-                    [0, 1, 2, 3, 4].map((b) => (
-                      <motion.span
-                        key={`bub_${b}_${heatLevel}`}
-                        animate={{
-                          y: [8, -14],
-                          opacity: [0.8, 0],
-                          scale: [0.6, 1.2],
-                        }}
-                        transition={{
-                          duration: Math.max(0.45, 1.1 - heatLevel * 0.2),
-                          repeat: Infinity,
-                          delay: b * 0.18,
-                        }}
-                        className="absolute bottom-2 w-2 h-2 rounded-full bg-amber-200/80"
-                        style={{ left: `${16 + b * 17}%` }}
-                      />
-                    ))}
-                </div>
-
-                {/* Right Handle */}
-                <div className="w-5 h-3 rounded-r-full bg-slate-600 border border-white/10 -ml-1" />
-              </motion.div>
-
-              {/* Gas Burner Flames */}
-              <div className="mt-1.5 flex items-center justify-center gap-2 h-6">
-                {heatLevel > 0 ? (
-                  [0, 1, 2, 3, 4, 5, 6].map((f) => (
-                    <motion.div
-                      key={`flame_${f}_${heatLevel}`}
-                      animate={{
-                        scaleY: [0.82, 1.18, 0.9],
-                        scaleX: [1, 0.92, 1.05],
-                        opacity: [0.85, 1, 0.85],
-                      }}
-                      transition={{
-                        duration: 0.32 + (f % 3) * 0.08,
-                        repeat: Infinity,
-                        ease: 'easeInOut',
-                      }}
-                      className="origin-bottom rounded-t-full"
-                      style={{
-                        width: heatLevel === 3 ? 12 : 9,
-                        height: 8 + heatLevel * 5,
-                        background:
-                          heatLevel === 3
-                            ? 'linear-gradient(to top, #38bdf8, #fb923c, #fef08a)'
-                            : 'linear-gradient(to top, #2563eb, #38bdf8, #bae6fd)',
-                      }}
-                    />
-                  ))
-                ) : (
-                  <span className="text-[11px] text-slate-500">Gaz o‘chirilgan</span>
-                )}
-              </div>
-
-              {/* Stove Grate Base */}
-              <div className="w-56 h-2.5 rounded-full bg-slate-800 border border-slate-600/60" />
-            </div>
-
-            {servedDishName && (
-              <motion.div
-                initial={{ opacity: 0, scale: 0.9 }}
-                animate={{ opacity: 1, scale: 1 }}
-                className="absolute top-3 inset-x-4 mx-auto max-w-xs px-4 py-2 rounded-2xl bg-emerald-600/95 text-white text-xs font-bold text-center shadow-lg flex items-center justify-center gap-1.5"
-              >
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
-                {servedDishName} mazali tayyor bo‘ldi! (+15 XP)
-              </motion.div>
-            )}
-          </div>
-
-          {/* Step 1: Clickable Ingredients to Drop Into Pan */}
-          <div className="space-y-2">
-            <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-              1. Masalliqlarni bosib qozonga soling ({addedIngredients.length}/{selectedMeal.ingredients.length}):
-            </p>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              {selectedMeal.ingredients.map((ing) => {
-                const added = addedIngredients.includes(ing.id);
-                return (
-                  <motion.button
-                    key={ing.id}
-                    whileTap={{ scale: 0.95 }}
-                    type="button"
-                    onClick={() => handleAddIngredient(ing.id)}
-                    className={`min-h-[44px] px-2.5 py-2 rounded-2xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
-                      added
-                        ? 'bg-emerald-600 text-white shadow-sm'
-                        : 'bg-white/85 dark:bg-slate-900/70 text-slate-800 dark:text-slate-100 border border-slate-200/80 dark:border-white/10 hover:border-amber-400'
+              return (
+                <li
+                  key={idx}
+                  className={`flex items-start gap-3 text-xs leading-relaxed pb-3 border-b border-slate-200/50 dark:border-white/10 last:border-b-0 last:pb-0 ${
+                    done
+                      ? 'text-emerald-700 dark:text-emerald-300'
+                      : active
+                      ? 'text-slate-900 dark:text-white font-semibold'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  <span
+                    className={`w-6 h-6 rounded-lg font-mono font-bold text-[11px] flex items-center justify-center shrink-0 mt-0.5 ${
+                      done
+                        ? 'bg-emerald-600 text-white'
+                        : active
+                        ? 'bg-amber-500 text-slate-950'
+                        : 'bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
                     }`}
                   >
-                    <span>{ing.emoji}</span>
-                    <span className="truncate">{ing.label}</span>
-                  </motion.button>
-                );
-              })}
-            </div>
-          </div>
+                    {done ? <Check className="w-3.5 h-3.5" /> : idx + 1}
+                  </span>
+                  <span>{stepText}</span>
+                </li>
+              );
+            })}
+          </ol>
 
-          {/* Step 2: Flame Regulator + Stir + Readiness Bar */}
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5">
-                <Flame className="w-4 h-4 text-orange-500" />
-                Olov darajasi: <strong className="text-orange-600 dark:text-orange-400">{heatLabels[heatLevel]}</strong>
-              </span>
-              <div className="flex items-center gap-1.5">
-                {([0, 1, 2, 3] as const).map((lvl) => (
-                  <button
-                    key={lvl}
-                    type="button"
-                    onClick={() => setHeatLevel(lvl)}
-                    className={`min-h-[38px] px-3 rounded-xl text-xs font-semibold cursor-pointer ${
-                      heatLevel === lvl
-                        ? 'bg-orange-500 text-white shadow-sm'
-                        : 'bg-white/80 dark:bg-slate-900/65 text-slate-700 dark:text-slate-200 border border-slate-200/70 dark:border-white/10'
-                    }`}
-                  >
-                    {lvl === 0 ? 'O‘chir' : lvl === 1 ? 'Past' : lvl === 2 ? 'O‘rta' : 'Baland'}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="w-full h-2.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
-              <div
-                className="h-full rounded-full bg-gradient-to-r from-amber-500 via-orange-500 to-emerald-500 transition-all duration-300"
-                style={{ width: `${cookingProgress}%` }}
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
-              <button
-                type="button"
-                onClick={handleStirPan}
-                className="min-h-[44px] px-4 py-2 rounded-2xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <Utensils className="w-4 h-4" />
-                Aralashtirish (+12%)
-              </button>
-              <button
-                type="button"
-                disabled={cookingProgress < 95}
-                onClick={handleServeDish}
-                className="min-h-[44px] px-4 py-2 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-45 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <Sparkles className="w-4 h-4" />
-                Tortish (+15 XP)
-              </button>
-              <button
-                type="button"
-                disabled={sendingRecipe}
-                onClick={() => void handleSendRecipeToTelegram()}
-                className="pro-btn liquid-glass-azure min-h-[44px] px-4 py-2 rounded-2xl text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
-              >
-                <Send className="w-4 h-4" />
-                {sendingRecipe ? 'Yuborilmoqda...' : 'Telegramga retsept'}
-              </button>
-            </div>
-          </div>
-
-          {/* Recipe Steps */}
-          <div className="p-3.5 rounded-2xl bg-white/60 dark:bg-slate-900/50 space-y-1.5">
-            <p className="text-xs font-bold text-slate-800 dark:text-slate-100">
-              Tayyorlash bosqichlari:
-            </p>
-            {selectedMeal.steps.map((s, idx) => (
-              <p key={idx} className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                {idx + 1}. {s}
-              </p>
-            ))}
-          </div>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+            Maslahat: 3D sahnada chapdagi «TALABA BOZORI» javonidan yoki pastki tugmalardan masalliq oling, taxtani bosib to‘g‘rang va cho‘mich bilan suzing.
+          </p>
         </div>
       </div>
     </section>

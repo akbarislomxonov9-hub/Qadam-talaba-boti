@@ -4,7 +4,6 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   BookOpen,
   Bot,
-  Brain,
   Calendar,
   ChefHat,
   Database,
@@ -14,11 +13,9 @@ import {
   LogIn,
   LogOut,
   Moon,
-  ShieldCheck,
   Sparkles,
   Sun,
   Trophy,
-  Zap,
 } from 'lucide-react';
 import {
   auth,
@@ -43,7 +40,6 @@ import {
 } from './lib/firebase';
 import {
   COMMUNITY_LEADERBOARD_SEED,
-  HERO_GLASS_IMAGE,
   PREMIUM_STICKERS,
   SAMPLE_EXAMS,
   SAMPLE_FLASHCARDS,
@@ -80,6 +76,7 @@ import { OnboardingTourModal } from './components/OnboardingTourModal';
 import { QuizArenaSection } from './components/QuizArenaSection';
 import { StudentFoodSection } from './components/StudentFoodSection';
 import { ExtraordinaryStudentTools } from './components/ExtraordinaryStudentTools';
+import { HeroCampus3D } from './components/HeroCampus3D';
 import {
   enqueueOfflineAction,
   flushOfflineOutbox,
@@ -269,7 +266,6 @@ export default function App() {
     return 120;
   });
   const [toast, setToast] = useState<string | null>(null);
-  const [heroImageError, setHeroImageError] = useState(false);
   const [loadingCloud, setLoadingCloud] = useState(false);
 
   const [botMessages, setBotMessages] = useState<BotMessage[]>(() => {
@@ -1330,61 +1326,9 @@ export default function App() {
                     </div>
                   </div>
 
-                  <motion.div
-                    whileHover={{ scale: 1.01 }}
-                    transition={{ type: 'spring', stiffness: 280, damping: 24 }}
-                    className="lg:col-span-5 relative rounded-[32px] overflow-hidden liquid-glass min-h-[280px]"
-                  >
-                    {!heroImageError ? (
-                      <img
-                        src={HERO_GLASS_IMAGE}
-                        alt="Foydali Boyqush o‘qituvchi dars jadvali va shaffof kitoblarni ko‘rsatmoqda"
-                        referrerPolicy="no-referrer"
-                        onError={() => setHeroImageError(true)}
-                        className="w-full h-full lg:h-full object-cover object-center animate-soft-breath"
-                      />
-                    ) : (
-                      <div className="w-full h-full bg-gradient-to-br from-sky-200 via-blue-300 to-indigo-400 dark:from-slate-800 dark:to-blue-950" />
-                    )}
-
-                    {/* Animated Moving Liquid Glass Floating Widgets */}
-                    <div className="pointer-events-none absolute inset-x-4 top-4 flex flex-wrap items-start justify-between gap-2 z-10">
-                      <motion.div
-                        animate={{ y: [0, -6, 0], rotate: [0, -1, 0] }}
-                        transition={{ duration: 4.2, repeat: Infinity, ease: 'easeInOut' }}
-                        className="px-3 py-1.5 rounded-2xl bg-white/85 dark:bg-slate-900/80 backdrop-blur-md border border-white/80 dark:border-white/15 shadow-lg inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-800 dark:text-white"
-                      >
-                        <Zap className="w-3.5 h-3.5 text-amber-500" />
-                        24/7 Tezkor Bot
-                      </motion.div>
-                      <motion.div
-                        animate={{ y: [0, 6, 0], x: [0, -4, 0] }}
-                        transition={{ duration: 5.1, repeat: Infinity, ease: 'easeInOut', delay: 0.4 }}
-                        className="px-3 py-1.5 rounded-2xl bg-blue-600/90 text-white backdrop-blur-md border border-blue-400/50 shadow-lg inline-flex items-center gap-1.5 text-[11px] font-semibold"
-                      >
-                        <Brain className="w-3.5 h-3.5" />
-                        Viktorina · O‘yin +XP
-                      </motion.div>
-                    </div>
-
-                    <motion.div
-                      animate={{ x: [0, 6, 0], y: [0, -4, 0] }}
-                      transition={{ duration: 4.8, repeat: Infinity, ease: 'easeInOut', delay: 0.8 }}
-                      className="pointer-events-none absolute right-4 bottom-24 z-10 px-3 py-1.5 rounded-2xl bg-emerald-600/90 text-white backdrop-blur-md border border-emerald-400/40 shadow-lg inline-flex items-center gap-1.5 text-[11px] font-semibold"
-                    >
-                      <ShieldCheck className="w-3.5 h-3.5" />
-                      Audio · Video · QR Guard
-                    </motion.div>
-
-                    <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-slate-950/20 to-transparent flex flex-col justify-end p-6 text-white">
-                      <p className="text-xs font-mono text-sky-200">
-                        open · iOS 18 Liquid Glass · Sinxronlangan muhit
-                      </p>
-                      <p className="text-lg font-semibold mt-1">
-                        Aqlli Jadval, Yordamchi Boyqush va 24/7 Tezkor Telegram Bot
-                      </p>
-                    </div>
-                  </motion.div>
+                  <div className="lg:col-span-5 min-h-[320px] lg:min-h-[360px]">
+                    <HeroCampus3D />
+                  </div>
                 </div>
 
                 {/* 4-Column Full-Width KPI Strip Below Hero */}

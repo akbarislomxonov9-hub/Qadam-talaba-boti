@@ -15,6 +15,7 @@ import {
   Users,
   XCircle,
 } from 'lucide-react';
+import { safeFetchJson } from '../utils/safeFetchJson';
 
 type QuizMode = 'solo' | 'channel' | 'creator';
 type QuestionTypeFilter = 'mixed' | 'abcd' | 'truefalse' | 'math';
@@ -22,7 +23,7 @@ type QuestionTypeFilter = 'mixed' | 'abcd' | 'truefalse' | 'math';
 interface QuizQuestionItem {
   id: string;
   topic: string;
-  type: 'abcd' | 'truefalse' | 'math';
+  type: 'abcd' | 'truefalse' | 'true_false' | 'math';
   question: string;
   options: string[];
   correctIndex: number;
@@ -52,6 +53,7 @@ interface QuizRoomSnapshot {
   questionStartedAt: number;
   status: 'running' | 'finished';
   postedSummaryToTelegram?: boolean;
+  isOfflineLocal?: boolean;
 }
 
 interface QuizArenaSectionProps {
@@ -72,6 +74,151 @@ const TOPICS = [
   'Fizika',
   'Talaba hayoti',
 ];
+
+const LOCAL_FALLBACK_BANK: QuizQuestionItem[] = [
+  {
+    id: 'loc_1',
+    topic: 'Informatika',
+    type: 'abcd',
+    question: 'HTTP protokolida muvaffaqiyatli javob kodi qaysi?',
+    options: ['200 OK', '404 Not Found', '500 Server Error', '302 Redirect'],
+    correctIndex: 0,
+    explanation: '200 OK so‘rov muvaffaqiyatli bajarilganini bildiradi.',
+  },
+  {
+    id: 'loc_2',
+    topic: 'Fizika',
+    type: 'abcd',
+    question: 'Xalqaro birliklar tizimida (SI) elektr kuchlanishning o‘lchov birligi nima?',
+    options: ['Amper (A)', 'Volt (V)', 'Om (Ω)', 'Vatt (W)'],
+    correctIndex: 1,
+    explanation: 'Elektr kuchlanish Volt (V) da o‘lchanadi.',
+  },
+  {
+    id: 'loc_3',
+    topic: 'Informatika',
+    type: 'truefalse',
+    question: 'HTML dasturlash tili hisoblanadi (tsikl va shart operatorlariga ega to‘liq til).',
+    options: ['Ha (To‘g‘ri)', 'Yo‘q (Noto‘g‘ri)'],
+    correctIndex: 1,
+    explanation: 'HTML — belgilash tili (HyperText Markup Language), dasturlash tili emas.',
+  },
+  {
+    id: 'loc_4',
+    topic: 'Matematika',
+    type: 'math',
+    question: 'Agar talaba kuniga 45 daqiqa kod yozsa, 8 kunda jami necha soat mashq qilgan bo‘ladi?',
+    options: ['4 soat', '5 soat', '6 soat', '7.5 soat'],
+    correctIndex: 2,
+    explanation: '45 × 8 = 360 daqiqa = 6 soat.',
+  },
+  {
+    id: 'loc_5',
+    topic: 'Kiberxavfsizlik',
+    type: 'abcd',
+    question: 'Veb-sayt trafigini shifrlaydigan xavfsiz protokol qaysi?',
+    options: ['HTTP', 'FTP', 'HTTPS (TLS)', 'Telnet'],
+    correctIndex: 2,
+    explanation: 'HTTPS TLS orqali barcha ma’lumotlarni shifrlaydi.',
+  },
+  {
+    id: 'loc_6',
+    topic: 'Ingliz tili',
+    type: 'abcd',
+    question: '«Assignment deadline» birikmasining o‘zbekcha ma’nosi nima?',
+    options: ['Dars jadvali', 'Topshiriq topshirish muddati', 'Stipendiya miqdori', 'Imtihon xonasi'],
+    correctIndex: 1,
+    explanation: 'Deadline — topshiriqni topshirishning oxirgi muddati.',
+  },
+  {
+    id: 'loc_7',
+    topic: 'Ona tili',
+    type: 'truefalse',
+    question: '«Muvaffaqiyat» so‘zi ikki «f» harfi bilan yoziladi.',
+    options: ['Ha (To‘g‘ri)', 'Yo‘q (Noto‘g‘ri)'],
+    correctIndex: 0,
+    explanation: 'To‘g‘ri imlosi — muvaffaqiyat.',
+  },
+  {
+    id: 'loc_8',
+    topic: 'Talaba hayoti',
+    type: 'abcd',
+    question: 'Kredit-modul tizimida 1 akademik kredit odatda nechta soat o‘quv yuklamasiga teng?',
+    options: ['10 soat', '30 soat', '60 soat', '90 soat'],
+    correctIndex: 1,
+    explanation: 'Odatda 1 kredit = 30 akademik soat yuklama.',
+  },
+  {
+    id: 'loc_9',
+    topic: 'Matematika',
+    type: 'math',
+    question: '144 sonining kvadrat ildizi nechaga teng?',
+    options: ['11', '12', '13', '14'],
+    correctIndex: 1,
+    explanation: '12 × 12 = 144.',
+  },
+  {
+    id: 'loc_10',
+    topic: 'Fizika',
+    type: 'abcd',
+    question: 'Vakuumda yorug‘lik tezligi taxminan nechaga teng?',
+    options: ['300 000 km/s', '150 000 km/s', '340 m/s', '1 000 km/s'],
+    correctIndex: 0,
+    explanation: 'Yorug‘lik tezligi c ≈ 300 000 km/s.',
+  },
+];
+
+function buildLocalSoloRoom(params: {
+  title: string;
+  hostName: string;
+  questionType: QuestionTypeFilter;
+  topic: string;
+  questionLimit: number;
+  secondsPerQuestion: number;
+  customQuestions: QuizQuestionItem[];
+}): QuizRoomSnapshot {
+  const pool = [...params.customQuestions, ...LOCAL_FALLBACK_BANK];
+  const filteredByType = pool.filter((q) => {
+    if (params.questionType === 'mixed') return true;
+    if (params.questionType === 'truefalse') {
+      return q.type === 'truefalse' || q.type === 'true_false' || q.options.length === 2;
+    }
+    return q.type === params.questionType;
+  });
+  const filteredByTopic =
+    params.topic === 'Aralash'
+      ? filteredByType
+      : filteredByType.filter((q) => q.topic === params.topic);
+
+  const source =
+    filteredByTopic.length >= params.questionLimit
+      ? filteredByTopic
+      : filteredByType.length > 0
+      ? [...filteredByTopic, ...filteredByType, ...pool]
+      : pool;
+
+  const picked: QuizQuestionItem[] = [];
+  for (let i = 0; i < params.questionLimit; i++) {
+    const item = source[i % source.length];
+    picked.push({ ...item, id: `${item.id}_${i}` });
+  }
+
+  return {
+    roomId: `local_qz_${Date.now()}`,
+    title: params.title,
+    hostName: params.hostName,
+    targetChatId: 'web_solo',
+    questionType: params.questionType,
+    topic: params.topic,
+    questionLimit: picked.length,
+    secondsPerQuestion: params.secondsPerQuestion,
+    questions: picked,
+    currentIndex: 0,
+    questionStartedAt: Date.now(),
+    status: 'running',
+    isOfflineLocal: true,
+  };
+}
 
 export function QuizArenaSection({
   studentName,
@@ -169,6 +316,9 @@ export function QuizArenaSection({
       return;
     }
 
+    const safeLimit = Math.max(1, Math.min(30, Number(questionLimit) || 5));
+    const safeSec = Math.max(8, Math.min(60, Number(secondsPerQuestion) || 15));
+
     setCreating(true);
     try {
       const payload = {
@@ -177,29 +327,60 @@ export function QuizArenaSection({
         targetChatId: useTelegram ? cleanTarget : 'web_solo',
         questionType,
         topic,
-        questionLimit: Math.max(1, Math.min(30, Number(questionLimit) || 5)),
-        secondsPerQuestion: Math.max(8, Math.min(60, Number(secondsPerQuestion) || 15)),
+        questionLimit: safeLimit,
+        secondsPerQuestion: safeSec,
         customQuestions: mode === 'creator' ? customBank : [],
       };
-      const res = await fetch('/api/quiz/rooms', {
+
+      const result = await safeFetchJson<{
+        room?: QuizRoomSnapshot;
+        leaderboard?: ParticipantRank[];
+        dispatchedToTelegram?: boolean;
+        error?: string;
+      }>('/api/quiz/rooms', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const data = await res.json();
-      if (!res.ok || !data?.room) {
-        throw new Error(data?.error || 'Viktorinani boshlashda xatolik');
+
+      if (result.ok && result.data?.room) {
+        setRoom(result.data.room);
+        setLeaderboard(Array.isArray(result.data.leaderboard) ? result.data.leaderboard : []);
+        setDispatchedFlag(Boolean(result.data.dispatchedToTelegram));
+        setPickedOption(null);
+        setAnswerFeedback(null);
+        setRemainingSec(result.data.room.secondsPerQuestion);
+        setXpAwardedForRoom(null);
+        autoAdvanceLockRef.current = '';
+        return;
       }
-      setRoom(data.room);
-      setLeaderboard(Array.isArray(data.leaderboard) ? data.leaderboard : []);
-      setDispatchedFlag(Boolean(data.dispatchedToTelegram));
-      setPickedOption(null);
-      setAnswerFeedback(null);
-      setRemainingSec(data.room.secondsPerQuestion);
-      setXpAwardedForRoom(null);
-      autoAdvanceLockRef.current = '';
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Xatolik yuz berdi');
+
+      // If Solo mode and backend returned non-JSON/offline/404, seamlessly run full local quiz engine!
+      if (!useTelegram) {
+        const localRoom = buildLocalSoloRoom({
+          title: payload.title,
+          hostName: payload.hostName,
+          questionType,
+          topic,
+          questionLimit: safeLimit,
+          secondsPerQuestion: safeSec,
+          customQuestions: mode === 'creator' ? customBank : [],
+        });
+        setRoom(localRoom);
+        setLeaderboard([]);
+        setDispatchedFlag(false);
+        setPickedOption(null);
+        setAnswerFeedback(null);
+        setRemainingSec(localRoom.secondsPerQuestion);
+        setXpAwardedForRoom(null);
+        autoAdvanceLockRef.current = '';
+        return;
+      }
+
+      setErrorMsg(
+        result.errorMessage ||
+          'Telegram guruh/kanalga yuborish uchun server ulanishi talab qilinadi. Yoki «Saytda Boshlash» tugmasidan foydalaning.'
+      );
     } finally {
       setCreating(false);
     }
@@ -207,45 +388,68 @@ export function QuizArenaSection({
 
   const handleNextQuestion = useCallback(async () => {
     if (!room) return;
-    try {
-      const res = await fetch(`/api/quiz/rooms/${encodeURIComponent(room.roomId)}/next`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
-      });
-      const data = await res.json();
-      if (res.ok && data?.room) {
-        setRoom(data.room);
-        setLeaderboard(Array.isArray(data.leaderboard) ? data.leaderboard : []);
-        setPickedOption(null);
-        setAnswerFeedback(null);
-        setRemainingSec(data.room.secondsPerQuestion);
-      }
-    } catch {
-      // ignore transient network blip
+    if (room.isOfflineLocal) {
+      const nextIdx = room.currentIndex + 1;
+      setRoom((prev) =>
+        prev
+          ? nextIdx >= prev.questionLimit
+            ? { ...prev, status: 'finished' }
+            : { ...prev, currentIndex: nextIdx, questionStartedAt: Date.now() }
+          : null
+      );
+      setPickedOption(null);
+      setAnswerFeedback(null);
+      setRemainingSec(room.secondsPerQuestion);
+      return;
+    }
+
+    const res = await safeFetchJson<{
+      room?: QuizRoomSnapshot;
+      leaderboard?: ParticipantRank[];
+    }>(`/api/quiz/rooms/${encodeURIComponent(room.roomId)}/next`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    if (res.ok && res.data?.room) {
+      setRoom(res.data.room);
+      setLeaderboard(Array.isArray(res.data.leaderboard) ? res.data.leaderboard : []);
+      setPickedOption(null);
+      setAnswerFeedback(null);
+      setRemainingSec(res.data.room.secondsPerQuestion);
     }
   }, [room]);
 
   const handleFinishQuiz = useCallback(async () => {
     if (!room) return;
+    if (room.isOfflineLocal) {
+      setRoom((prev) => (prev ? { ...prev, status: 'finished' } : null));
+      return;
+    }
+
     setFinishing(true);
     try {
-      const res = await fetch(`/api/quiz/rooms/${encodeURIComponent(room.roomId)}/finish`, {
+      const res = await safeFetchJson<{
+        room?: QuizRoomSnapshot;
+        leaderboard?: ParticipantRank[];
+        postedSummaryToTelegram?: boolean;
+      }>(`/api/quiz/rooms/${encodeURIComponent(room.roomId)}/finish`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({}),
       });
-      const data = await res.json();
-      if (res.ok && data?.room) {
-        setRoom(data.room);
-        const lb: ParticipantRank[] = Array.isArray(data.leaderboard) ? data.leaderboard : [];
+      if (res.ok && res.data?.room) {
+        setRoom(res.data.room);
+        const lb: ParticipantRank[] = Array.isArray(res.data.leaderboard)
+          ? res.data.leaderboard
+          : [];
         setLeaderboard(lb);
-        if (data.postedSummaryToTelegram && onDispatchMessageToBotChat) {
+        if (res.data.postedSummaryToTelegram && onDispatchMessageToBotChat) {
           const lines = lb
             .map((p, idx) => `${idx + 1}. ${p.name} — ${p.correct} ta to‘g‘ri (${p.totalScore} ball)`)
             .join('\n');
           onDispatchMessageToBotChat({
-            title: `🏆 Kim nechta topdi? · ${data.room.title}`,
+            title: `🏆 Kim nechta topdi? · ${res.data.room.title}`,
             text: lines || 'Viktorina natijalari Telegram kanal/guruhga yuborildi.',
           });
         }
@@ -258,29 +462,58 @@ export function QuizArenaSection({
   const handlePickOption = async (optIndex: number) => {
     if (!room || room.status !== 'running' || pickedOption !== null) return;
     setPickedOption(optIndex);
-    try {
-      const res = await fetch(`/api/quiz/rooms/${encodeURIComponent(room.roomId)}/answer`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          questionIndex: room.currentIndex,
-          optionIndex: optIndex,
-          participantId: participantIdRef.current,
-          participantName: studentName || 'Talaba',
-        }),
+
+    if (room.isOfflineLocal) {
+      const q = room.questions[room.currentIndex];
+      if (!q) return;
+      const isCorrect = optIndex === q.correctIndex;
+      setAnswerFeedback({
+        isCorrect,
+        correctText: q.options[q.correctIndex] || '',
       });
-      const data = await res.json();
-      if (res.ok) {
-        setAnswerFeedback({
-          isCorrect: Boolean(data.isCorrect),
-          correctText: String(data.correctText || ''),
-        });
-        if (Array.isArray(data.leaderboard)) {
-          setLeaderboard(data.leaderboard);
-        }
+      setLeaderboard((prev) => {
+        const existing = prev.find((p) => p.id === participantIdRef.current);
+        const nextEntry: ParticipantRank = existing
+          ? {
+              ...existing,
+              correct: existing.correct + (isCorrect ? 1 : 0),
+              wrong: existing.wrong + (isCorrect ? 0 : 1),
+              totalScore: existing.totalScore + (isCorrect ? 10 : 0),
+            }
+          : {
+              id: participantIdRef.current,
+              name: studentName || 'Talaba',
+              correct: isCorrect ? 1 : 0,
+              wrong: isCorrect ? 0 : 1,
+              totalScore: isCorrect ? 10 : 0,
+            };
+        return [nextEntry];
+      });
+      return;
+    }
+
+    const res = await safeFetchJson<{
+      isCorrect?: boolean;
+      correctText?: string;
+      leaderboard?: ParticipantRank[];
+    }>(`/api/quiz/rooms/${encodeURIComponent(room.roomId)}/answer`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        questionIndex: room.currentIndex,
+        optionIndex: optIndex,
+        participantId: participantIdRef.current,
+        participantName: studentName || 'Talaba',
+      }),
+    });
+    if (res.ok && res.data) {
+      setAnswerFeedback({
+        isCorrect: Boolean(res.data.isCorrect),
+        correctText: String(res.data.correctText || ''),
+      });
+      if (Array.isArray(res.data.leaderboard)) {
+        setLeaderboard(res.data.leaderboard);
       }
-    } catch {
-      // ignore error
     }
   };
 
@@ -307,26 +540,29 @@ export function QuizArenaSection({
 
   // Live poll Telegram Group/Channel participants every 2s while room is running
   useEffect(() => {
-    if (!room || room.status !== 'running' || room.targetChatId === 'web_solo') return;
+    if (!room || room.status !== 'running' || room.targetChatId === 'web_solo' || room.isOfflineLocal) {
+      return;
+    }
     const id = setInterval(() => {
-      void fetch(`/api/quiz/rooms/${encodeURIComponent(room.roomId)}`)
-        .then((r) => r.json())
-        .then((d) => {
-          if (d?.room) {
-            setRoom((prev) => {
-              if (!prev) return d.room;
-              if (prev.currentIndex !== d.room.currentIndex) {
-                setPickedOption(null);
-                setAnswerFeedback(null);
-              }
-              return d.room;
-            });
-          }
-          if (Array.isArray(d?.leaderboard)) {
-            setLeaderboard(d.leaderboard);
-          }
-        })
-        .catch(() => null);
+      void safeFetchJson<{
+        room?: QuizRoomSnapshot;
+        leaderboard?: ParticipantRank[];
+      }>(`/api/quiz/rooms/${encodeURIComponent(room.roomId)}`).then((d) => {
+        if (d.ok && d.data?.room) {
+          const nextRoom = d.data.room;
+          setRoom((prev) => {
+            if (!prev) return nextRoom;
+            if (prev.currentIndex !== nextRoom.currentIndex) {
+              setPickedOption(null);
+              setAnswerFeedback(null);
+            }
+            return nextRoom;
+          });
+        }
+        if (d.ok && Array.isArray(d.data?.leaderboard)) {
+          setLeaderboard(d.data.leaderboard);
+        }
+      });
     }, 2000);
     return () => clearInterval(id);
   }, [room]);
@@ -362,11 +598,11 @@ export function QuizArenaSection({
   return (
     <section
       id="viktorina-bolimi"
-      className="liquid-glass rounded-[32px] p-5 sm:p-8 space-y-6 scroll-mt-28"
+      className="liquid-glass rounded-[32px] p-4 sm:p-8 space-y-6 scroll-mt-28 w-full min-w-0 overflow-hidden"
     >
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
+      <div className="flex flex-wrap items-center justify-between gap-4 min-w-0">
+        <div className="min-w-0">
           <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
             <Trophy className="w-6 h-6 text-amber-500 shrink-0" />
             Viktorina Arenasi · Kanal va Guruh Bellashuvi
@@ -377,7 +613,7 @@ export function QuizArenaSection({
         </div>
 
         {/* Mode Switcher */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+        <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
           {(
             [
               ['solo', 'Yakka o‘ynash', Sparkles],
@@ -391,14 +627,14 @@ export function QuizArenaSection({
                 key={id}
                 type="button"
                 onClick={() => setMode(id)}
-                className={`pro-btn px-3.5 py-2 rounded-2xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 min-h-[44px] cursor-pointer ${
+                className={`pro-btn px-3.5 py-2 rounded-2xl text-xs font-semibold inline-flex items-center gap-1.5 min-h-[42px] cursor-pointer ${
                   active
                     ? 'liquid-glass-azure text-white'
                     : 'liquid-glass-subtle text-slate-700 dark:text-slate-200 hover:bg-white/80 dark:hover:bg-slate-800/80'
                 }`}
               >
-                <Icon className="w-3.5 h-3.5" />
-                {label}
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span>{label}</span>
               </button>
             );
           })}
@@ -407,11 +643,11 @@ export function QuizArenaSection({
 
       {/* Main Content Grid: Config/Creator vs Active Arena */}
       {!room ? (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start min-w-0">
           {/* Left: Quiz Configurator */}
-          <div className="lg:col-span-7 liquid-glass-subtle rounded-3xl p-5 space-y-5">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
+          <div className="lg:col-span-7 min-w-0 w-full liquid-glass-subtle rounded-3xl p-4 sm:p-5 space-y-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 min-w-0">
+              <div className="min-w-0">
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
                   Viktorina nomi
                 </label>
@@ -421,18 +657,18 @@ export function QuizArenaSection({
                   onChange={(e) => setQuizTitle(e.target.value)}
                   maxLength={90}
                   placeholder="Masalan: Kiberxavfsizlik Bellashuvi"
-                  className="w-full px-3.5 py-2.5 rounded-2xl bg-white/80 dark:bg-slate-900/70 border border-slate-200/80 dark:border-white/10 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="w-full min-w-0 px-3.5 py-2.5 rounded-2xl bg-white/80 dark:bg-slate-900/70 border border-slate-200/80 dark:border-white/10 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
               </div>
 
-              <div>
+              <div className="min-w-0">
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
                   Fan / Mavzu
                 </label>
                 <select
                   value={topic}
                   onChange={(e) => setTopic(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-2xl bg-white/80 dark:bg-slate-900/70 border border-slate-200/80 dark:border-white/10 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="w-full min-w-0 px-3.5 py-2.5 rounded-2xl bg-white/80 dark:bg-slate-900/70 border border-slate-200/80 dark:border-white/10 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                 >
                   {TOPICS.map((t) => (
                     <option key={t} value={t}>
@@ -444,11 +680,11 @@ export function QuizArenaSection({
             </div>
 
             {/* Question Type Selector */}
-            <div>
+            <div className="min-w-0">
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-2">
                 Savol turini tanlang
               </label>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 min-w-0">
                 {(
                   [
                     ['mixed', 'Aralash'],
@@ -461,7 +697,7 @@ export function QuizArenaSection({
                     key={tId}
                     type="button"
                     onClick={() => setQuestionType(tId)}
-                    className={`min-h-[44px] px-3 py-2 rounded-2xl text-xs font-semibold whitespace-nowrap cursor-pointer liquid-transition ${
+                    className={`min-h-[44px] w-full min-w-0 px-2.5 py-2 rounded-2xl text-xs font-semibold text-center cursor-pointer liquid-transition ${
                       questionType === tId
                         ? 'bg-blue-600 text-white shadow-md shadow-blue-500/25'
                         : 'bg-white/70 dark:bg-slate-900/60 text-slate-700 dark:text-slate-200 border border-slate-200/70 dark:border-white/10'
@@ -474,9 +710,9 @@ export function QuizArenaSection({
             </div>
 
             {/* Question Limit + Circular Timer Duration */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <div className="flex items-center justify-between mb-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 min-w-0">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                   <label className="text-xs font-semibold text-slate-700 dark:text-slate-200">
                     Savol limiti (1–30)
                   </label>
@@ -490,7 +726,7 @@ export function QuizArenaSection({
                       key={lim}
                       type="button"
                       onClick={() => setQuestionLimit(lim)}
-                      className={`min-h-[40px] min-w-[44px] px-3 rounded-xl text-xs font-mono font-semibold tabular-nums cursor-pointer ${
+                      className={`min-h-[40px] min-w-[42px] px-2.5 rounded-xl text-xs font-mono font-semibold tabular-nums cursor-pointer ${
                         questionLimit === lim
                           ? 'bg-emerald-600 text-white shadow-sm'
                           : 'bg-white/75 dark:bg-slate-900/60 text-slate-700 dark:text-slate-200 border border-slate-200/70 dark:border-white/10'
@@ -507,14 +743,14 @@ export function QuizArenaSection({
                     onChange={(e) =>
                       setQuestionLimit(Math.max(1, Math.min(30, Number(e.target.value) || 1)))
                     }
-                    className="w-16 min-h-[40px] px-2.5 rounded-xl bg-white/85 dark:bg-slate-900/70 border border-slate-200/80 dark:border-white/10 text-xs font-mono font-semibold tabular-nums text-center"
+                    className="w-16 min-h-[40px] px-2 rounded-xl bg-white/85 dark:bg-slate-900/70 border border-slate-200/80 dark:border-white/10 text-xs font-mono font-semibold tabular-nums text-center"
                     aria-label="Maxsus savol limiti"
                   />
                 </div>
               </div>
 
-              <div>
-                <div className="flex items-center justify-between mb-2">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                   <label className="text-xs font-semibold text-slate-700 dark:text-slate-200">
                     Dumaloq soniyacha vaqti
                   </label>
@@ -542,10 +778,10 @@ export function QuizArenaSection({
             </div>
 
             {/* Channel / Group target */}
-            <div className="p-4 rounded-2xl bg-sky-50/70 dark:bg-sky-950/30 border border-sky-200/60 dark:border-sky-500/20 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
+            <div className="p-3.5 sm:p-4 rounded-2xl bg-sky-50/70 dark:bg-sky-950/30 border border-sky-200/60 dark:border-sky-500/20 space-y-2.5 min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="text-xs font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
-                  <Radio className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+                  <Radio className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
                   Telegram Guruh / Kanal manzili
                 </label>
                 {telegramChatId && targetChannelOrGroup !== telegramChatId && (
@@ -563,15 +799,15 @@ export function QuizArenaSection({
                 value={targetChannelOrGroup}
                 onChange={(e) => setTargetChannelOrGroup(e.target.value)}
                 placeholder="@talaba_guruhi, @kanalim yoki -1001234567890"
-                className="w-full px-3.5 py-2.5 rounded-2xl bg-white/90 dark:bg-slate-900/75 border border-slate-200/80 dark:border-white/10 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full min-w-0 px-3.5 py-2.5 rounded-2xl bg-white/90 dark:bg-slate-900/75 border border-slate-200/80 dark:border-white/10 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
-              <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+              <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed break-words">
                 Bot guruh yoki kanalda tugmali savollar yuboradi, har bir qatnashchining to‘g‘ri javoblarini hisoblaydi va oxirida reytingni o‘sha joyga avtomatik tashlaydi (bot guruh/kanalda admin bo‘lishi kerak).
               </p>
             </div>
 
             {errorMsg && (
-              <p className="text-xs font-medium text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 px-3.5 py-2.5 rounded-2xl">
+              <p className="text-xs font-medium text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 px-3.5 py-2.5 rounded-2xl break-words">
                 {errorMsg}
               </p>
             )}
@@ -584,10 +820,10 @@ export function QuizArenaSection({
                 type="button"
                 disabled={creating}
                 onClick={() => void handleStartQuiz('solo')}
-                className="pro-btn liquid-glass-azure px-5 py-3 rounded-2xl text-sm font-semibold text-white inline-flex items-center gap-2 min-h-[48px] whitespace-nowrap cursor-pointer disabled:opacity-60"
+                className="pro-btn liquid-glass-azure w-full sm:w-auto px-4 sm:px-5 py-3 rounded-2xl text-sm font-semibold text-white inline-flex items-center justify-center text-center gap-2 min-h-[48px] cursor-pointer disabled:opacity-60"
               >
-                <Sparkles className="w-4 h-4" />
-                {creating ? 'Yuklanmoqda...' : 'Saytda Boshlash (Dumaloq Taymer)'}
+                <Sparkles className="w-4 h-4 shrink-0" />
+                <span>{creating ? 'Yuklanmoqda...' : 'Saytda Boshlash (Dumaloq Taymer)'}</span>
               </motion.button>
 
               <motion.button
@@ -596,19 +832,19 @@ export function QuizArenaSection({
                 type="button"
                 disabled={creating}
                 onClick={() => void handleStartQuiz('telegram')}
-                className="pro-btn liquid-btn-emerald px-5 py-3 rounded-2xl text-sm font-semibold inline-flex items-center gap-2 min-h-[48px] whitespace-nowrap cursor-pointer disabled:opacity-60"
+                className="pro-btn liquid-btn-emerald w-full sm:w-auto px-4 sm:px-5 py-3 rounded-2xl text-sm font-semibold inline-flex items-center justify-center text-center gap-2 min-h-[48px] cursor-pointer disabled:opacity-60"
               >
-                <Send className="w-4 h-4" />
-                Kanal / Guruhga Yuborish &amp; O‘ynash
+                <Send className="w-4 h-4 shrink-0" />
+                <span>Kanal / Guruhga Yuborish &amp; O‘ynash</span>
               </motion.button>
             </div>
           </div>
 
           {/* Right: Custom Question Authoring Studio OR Circular Timer Preview */}
-          <div className="lg:col-span-5 space-y-4">
+          <div className="lg:col-span-5 min-w-0 w-full space-y-4">
             {mode === 'creator' ? (
-              <div className="liquid-glass-subtle rounded-3xl p-5 space-y-4">
-                <div className="flex items-center justify-between">
+              <div className="liquid-glass-subtle rounded-3xl p-4 sm:p-5 space-y-4 min-w-0">
+                <div className="flex items-center justify-between gap-2">
                   <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                     O‘zingiz savol tuzing
                   </h3>
@@ -623,17 +859,17 @@ export function QuizArenaSection({
                   rows={2}
                   maxLength={240}
                   placeholder="Savolingizni yozing..."
-                  className="w-full px-3.5 py-2.5 rounded-2xl bg-white/85 dark:bg-slate-900/70 border border-slate-200/80 dark:border-white/10 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="w-full min-w-0 px-3.5 py-2.5 rounded-2xl bg-white/85 dark:bg-slate-900/70 border border-slate-200/80 dark:border-white/10 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => {
                       setDraftType('abcd');
                       setDraftCorrectIdx(0);
                     }}
-                    className={`flex-1 min-h-[40px] rounded-xl text-xs font-semibold cursor-pointer ${
+                    className={`flex-1 min-w-[120px] min-h-[40px] px-2 rounded-xl text-xs font-semibold cursor-pointer ${
                       draftType === 'abcd'
                         ? 'bg-blue-600 text-white'
                         : 'bg-white/70 dark:bg-slate-900/60 text-slate-700 dark:text-slate-300'
@@ -647,7 +883,7 @@ export function QuizArenaSection({
                       setDraftType('truefalse');
                       setDraftCorrectIdx(0);
                     }}
-                    className={`flex-1 min-h-[40px] rounded-xl text-xs font-semibold cursor-pointer ${
+                    className={`flex-1 min-w-[120px] min-h-[40px] px-2 rounded-xl text-xs font-semibold cursor-pointer ${
                       draftType === 'truefalse'
                         ? 'bg-blue-600 text-white'
                         : 'bg-white/70 dark:bg-slate-900/60 text-slate-700 dark:text-slate-300'
@@ -659,11 +895,11 @@ export function QuizArenaSection({
 
                 <div className="space-y-2">
                   {(draftType === 'truefalse' ? draftTfOpts : draftOpts).map((opt, idx) => (
-                    <div key={idx} className="flex items-center gap-2">
+                    <div key={idx} className="flex items-center gap-2 min-w-0">
                       <button
                         type="button"
                         onClick={() => setDraftCorrectIdx(idx)}
-                        className={`min-h-[38px] min-w-[38px] rounded-xl text-xs font-bold cursor-pointer flex items-center justify-center ${
+                        className={`min-h-[38px] min-w-[38px] rounded-xl text-xs font-bold cursor-pointer flex items-center justify-center shrink-0 ${
                           draftCorrectIdx === idx
                             ? 'bg-emerald-600 text-white shadow-sm'
                             : 'bg-white/70 dark:bg-slate-900/60 text-slate-500 border border-slate-200/70 dark:border-white/10'
@@ -687,7 +923,7 @@ export function QuizArenaSection({
                           }
                         }}
                         placeholder={`${idx + 1}-variant`}
-                        className="flex-1 px-3 py-2 rounded-xl bg-white/85 dark:bg-slate-900/70 border border-slate-200/70 dark:border-white/10 text-xs text-slate-900 dark:text-white"
+                        className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-white/85 dark:bg-slate-900/70 border border-slate-200/70 dark:border-white/10 text-xs text-slate-900 dark:text-white"
                       />
                     </div>
                   ))}
@@ -707,7 +943,7 @@ export function QuizArenaSection({
                     {customBank.map((cq, idx) => (
                       <div
                         key={cq.id}
-                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white/65 dark:bg-slate-900/50 text-xs"
+                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white/65 dark:bg-slate-900/50 text-xs min-w-0"
                       >
                         <span className="truncate text-slate-800 dark:text-slate-100">
                           {idx + 1}. {cq.question}
@@ -773,24 +1009,24 @@ export function QuizArenaSection({
         </div>
       ) : (
         /* ACTIVE ARENA OR FINISHED LEADERBOARD */
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start min-w-0">
           {/* Question Stage / Final Trophy Stage */}
-          <div className="lg:col-span-7 liquid-glass-subtle rounded-3xl p-5 sm:p-6 space-y-5">
+          <div className="lg:col-span-7 min-w-0 w-full liquid-glass-subtle rounded-3xl p-4 sm:p-6 space-y-5">
             {room.status === 'running' && activeQuestion ? (
               <>
-                <div className="flex items-center justify-between gap-4">
-                  <div className="space-y-1">
+                <div className="flex items-center justify-between gap-4 min-w-0">
+                  <div className="space-y-1 min-w-0">
                     <p className="text-xs font-semibold text-blue-600 dark:text-blue-400">
                       {activeQuestion.topic} · Savol {room.currentIndex + 1} / {room.questionLimit}
                     </p>
-                    <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white leading-snug">
+                    <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white leading-snug break-words">
                       {activeQuestion.question}
                     </h3>
                   </div>
 
                   {/* Animated Circular Countdown Ring (Dumaloq Soniyacha) */}
-                  <div className="relative w-24 h-24 shrink-0 flex items-center justify-center">
-                    <svg className="w-24 h-24 -rotate-90" viewBox="0 0 96 96">
+                  <div className="relative w-20 h-20 sm:w-24 sm:h-24 shrink-0 flex items-center justify-center">
+                    <svg className="w-full h-full -rotate-90" viewBox="0 0 96 96">
                       <circle
                         cx="48"
                         cy="48"
@@ -815,7 +1051,7 @@ export function QuizArenaSection({
                     </svg>
                     <div className="absolute inset-0 flex flex-col items-center justify-center">
                       <span
-                        className="text-2xl font-bold font-mono tabular-nums"
+                        className="text-xl sm:text-2xl font-bold font-mono tabular-nums"
                         style={{ color: timerColor }}
                       >
                         {Math.ceil(remainingSec)}
@@ -836,7 +1072,7 @@ export function QuizArenaSection({
                 </div>
 
                 {/* Answer Options */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 min-w-0">
                   {activeQuestion.options.map((opt, idx) => {
                     const isPicked = pickedOption === idx;
                     const isRightAnswer = answerFeedback && idx === activeQuestion.correctIndex;
@@ -851,7 +1087,7 @@ export function QuizArenaSection({
                         type="button"
                         disabled={pickedOption !== null}
                         onClick={() => void handlePickOption(idx)}
-                        className={`min-h-[52px] px-4 py-3 rounded-2xl text-left text-sm font-semibold flex items-center justify-between gap-2 cursor-pointer transition-all ${
+                        className={`min-h-[52px] w-full min-w-0 px-4 py-3 rounded-2xl text-left text-sm font-semibold flex items-center justify-between gap-2 cursor-pointer transition-all ${
                           isRightAnswer
                             ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-500/25'
                             : isWrongPicked
@@ -861,7 +1097,7 @@ export function QuizArenaSection({
                             : 'bg-white/85 dark:bg-slate-900/70 text-slate-800 dark:text-slate-100 border border-slate-200/80 dark:border-white/10 hover:border-blue-400'
                         }`}
                       >
-                        <span className="flex items-center gap-2.5">
+                        <span className="flex items-center gap-2.5 min-w-0">
                           <span className="w-6 h-6 rounded-lg bg-slate-900/10 dark:bg-white/10 flex items-center justify-center text-xs font-mono font-bold shrink-0">
                             {activeQuestion.options.length === 2
                               ? idx === 0
@@ -869,7 +1105,7 @@ export function QuizArenaSection({
                                 : '✕'
                               : ['A', 'B', 'C', 'D'][idx]}
                           </span>
-                          <span>{opt}</span>
+                          <span className="break-words">{opt}</span>
                         </span>
                         {isRightAnswer && <CheckCircle2 className="w-4 h-4 shrink-0" />}
                         {isWrongPicked && <XCircle className="w-4 h-4 shrink-0" />}
@@ -884,7 +1120,7 @@ export function QuizArenaSection({
                       initial={{ opacity: 0, y: 6 }}
                       animate={{ opacity: 1, y: 0 }}
                       exit={{ opacity: 0 }}
-                      className={`p-3.5 rounded-2xl text-xs font-medium ${
+                      className={`p-3.5 rounded-2xl text-xs font-medium break-words ${
                         answerFeedback.isCorrect
                           ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200'
                           : 'bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200'
@@ -964,14 +1200,14 @@ export function QuizArenaSection({
           </div>
 
           {/* Live Leaderboard ("Kim nechta topdi?") */}
-          <div className="lg:col-span-5 liquid-glass-subtle rounded-3xl p-5 space-y-4">
+          <div className="lg:col-span-5 min-w-0 w-full liquid-glass-subtle rounded-3xl p-4 sm:p-5 space-y-4">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                <Award className="w-4 h-4 text-amber-500" />
+                <Award className="w-4 h-4 text-amber-500 shrink-0" />
                 Kim nechta topdi? (Jonli Reyting)
               </h3>
               {dispatchedFlag && (
-                <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-1">
+                <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-1 shrink-0">
                   <Clock className="w-3 h-3" />
                   Telegramda faol
                 </span>
@@ -987,7 +1223,7 @@ export function QuizArenaSection({
                 {leaderboard.map((p, idx) => (
                   <div
                     key={p.id}
-                    className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl bg-white/80 dark:bg-slate-900/65 border border-slate-200/60 dark:border-white/10"
+                    className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl bg-white/80 dark:bg-slate-900/65 border border-slate-200/60 dark:border-white/10 min-w-0"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span

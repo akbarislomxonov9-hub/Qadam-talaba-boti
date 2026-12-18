@@ -1304,7 +1304,9 @@ async function startServer() {
     const names = Array.isArray(req.body?.names)
       ? req.body.names.map((n: unknown) => sanitizeText(n, 40)).filter(Boolean).slice(0, 20)
       : [];
-    const winner = sanitizeText(req.body?.winner || names[0] || 'Talaba', 60);
+    const winner = sanitizeText(req.body?.winner || names[0] || 'Talaba', 80);
+    const condition = sanitizeText(req.body?.condition || '', 120);
+    const mode = sanitizeText(req.body?.mode || 'students', 24);
     const chatId = req.body?.chatId;
     if (chatId !== undefined && chatId !== '' && !isValidTargetChat(chatId)) {
       res.status(400).json({ error: 'Noto‘g‘ri Telegram Chat ID yoki @kanal manzili' });
@@ -1313,10 +1315,16 @@ async function startServer() {
     const post: BotPostPayload = {
       id: `wheel_send_${Date.now()}`,
       command: '/ruletka',
-      title: `🎡 Adolatli Guruh Ruletkasi G‘olibi!`,
+      title:
+        mode === 'conditions'
+          ? '🎯 3D Shartlar Ruletkasi Natijasi!'
+          : '🎡 Adolatli 3D Guruh Ruletkasi Natijasi!',
       text: [
-        names.length > 0 ? `Ishtirokchilar (${names.length} nafar): ${names.join(', ')}` : '',
-        `🏆 Tasodifiy tanlangan g‘olib: ${winner}!`,
+        names.length > 0 ? `Variantlar (${names.length} ta): ${names.join(', ')}` : '',
+        mode === 'conditions'
+          ? `🎯 Tanlangan shart: ${winner}!`
+          : `🏆 Tasodifiy tanlangan g‘olib: ${winner}!`,
+        condition ? `⚡ Tushgan shart / vazifa: ${condition}` : '',
       ]
         .filter(Boolean)
         .join('\n'),
