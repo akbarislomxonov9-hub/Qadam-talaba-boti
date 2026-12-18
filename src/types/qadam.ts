@@ -25,7 +25,7 @@ export type AssessmentType =
   | 'Joriy baho'
   | 'Amaliy ish';
 
-export type AppSurfaceMode = 'web' | 'mobile' | 'bot' | 'miniapp';
+export type AppSurfaceMode = 'web' | 'bot';
 
 export type ButtonColorVariant =
   | 'azure'
@@ -159,7 +159,16 @@ export interface MediaPreviewPayload {
   kind: 'photo' | 'video' | 'audio' | 'document';
   fileName?: string;
   mimeType?: string;
+  mediaUrl?: string;
   dataUrl?: string;
+}
+
+export interface ExtractedHomeworkDraft {
+  subject: string;
+  title: string;
+  description: string;
+  dueDate: string;
+  priority: HomeworkPriority;
 }
 
 export interface BotMessage {

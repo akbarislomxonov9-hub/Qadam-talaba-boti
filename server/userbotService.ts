@@ -46,7 +46,7 @@ interface PersistedUserbotRecord {
 }
 
 export interface IncomingMediaAttachment {
-  kind: 'photo' | 'video' | 'audio' | 'voice' | 'document';
+  kind: 'photo' | 'video' | 'videoNote' | 'audio' | 'voice' | 'document';
   buffer: Buffer;
   fileName: string;
   mimeType: string;
@@ -225,11 +225,29 @@ export class UserbotManager {
   private startKeepAliveLoop(): void {
     const timer = setInterval(() => {
       for (const rec of activeUserbots.values()) {
-        if (!rec.client.connected) {
-          void withTimeout(rec.client.connect(), 12000, 'Reconnect timeout').catch(() => null);
-        }
+        void (async () => {
+          try {
+            if (!rec.client.connected) {
+              await withTimeout(rec.client.connect(), 10000, 'Reconnect timeout');
+              return;
+            }
+            // Lightweight MTProto state ping prevents silent socket sleep
+            await withTimeout(
+              rec.client.invoke(new Api.updates.GetState()),
+              8000,
+              'MTProto ping timeout'
+            );
+          } catch {
+            try {
+              await rec.client.disconnect().catch(() => null);
+              await withTimeout(rec.client.connect(), 10000, 'Recovery connect timeout');
+            } catch {
+              // Will retry on next 25s tick
+            }
+          }
+        })();
       }
-    }, 90000);
+    }, 20000);
     timer.unref?.();
   }
 
@@ -680,12 +698,53 @@ export class UserbotManager {
           }
         }
 
-        let senderEntity: any = null;
-        try {
-          senderEntity = await withTimeout(msg.getSender(), 4000, 'getSender timeout');
-        } catch {
-          senderEntity = null;
+        const rawSenderId = msg.senderId ? String(msg.senderId) : '';
+        if (
+          rawSenderId &&
+          (this.ignoredBotIds.has(rawSenderId) ||
+            (session.telegramId && rawSenderId === session.telegramId))
+        ) {
+          return;
         }
+
+        const doc = msg.document as any;
+        const docMime = String(doc?.mimeType || '').toLowerCase();
+        const docSize = Number(doc?.size || 0);
+        const attrName = doc?.attributes?.find((a: any) => a.fileName)?.fileName;
+        const MAX_FORWARD_BYTES = 20_000_000;
+
+        const hasPhoto = Boolean(msg.photo);
+        const hasVideo = !hasPhoto && Boolean(msg.videoNote || msg.video || docMime.startsWith('video/'));
+        const hasAudio =
+          !hasPhoto && !hasVideo && Boolean(msg.voice || msg.audio || docMime.startsWith('audio/'));
+        const hasDoc = !hasPhoto && !hasVideo && !hasAudio && Boolean(msg.document);
+
+        // Resolve sender and download eligible media concurrently so alerts never lag behind
+        const senderPromise: Promise<any> = (async (): Promise<any> => {
+          try {
+            const sender = await withTimeout(msg.getSender(), 3500, 'getSender timeout');
+            if (sender) return sender;
+            return await withTimeout(msg.getChat(), 2500, 'getChat timeout');
+          } catch {
+            return null;
+          }
+        })();
+
+        const downloadTimeoutMs = hasVideo ? 24000 : hasAudio ? 20000 : 15000;
+        const shouldDownloadMedia =
+          hasPhoto || ((hasVideo || hasAudio || hasDoc) && docSize <= MAX_FORWARD_BYTES);
+        const mediaDownloadPromise: Promise<Buffer | undefined> = shouldDownloadMedia
+          ? withTimeout(
+              client.downloadMedia(msg, {}) as Promise<Buffer | undefined>,
+              downloadTimeoutMs,
+              'Media download timeout'
+            ).catch(() => undefined)
+          : Promise.resolve(undefined);
+
+        const [senderEntity, downloadedMediaBuf] = await Promise.all([
+          senderPromise,
+          mediaDownloadPromise,
+        ]);
 
         const telegramId = String(senderEntity?.id || msg.senderId || msg.chatId || '—');
         const rawUsername = senderEntity?.username ? String(senderEntity.username).toLowerCase() : '';
@@ -718,76 +777,53 @@ export class UserbotManager {
         let report: SecurityScanReport | null = null;
         let mediaAttachment: IncomingMediaAttachment | undefined;
 
-        const doc = msg.document as any;
-        const docMime = String(doc?.mimeType || '').toLowerCase();
-        const docSize = Number(doc?.size || 0);
-        const attrName = doc?.attributes?.find((a: any) => a.fileName)?.fileName;
-        const MAX_FORWARD_BYTES = 18_000_000;
-
-        if (msg.photo) {
+        if (hasPhoto) {
           contentType = 'rasm';
           fileName = `rasm_${msg.id}.jpg`;
-          try {
-            const mediaBuf = await withTimeout(
-              client.downloadMedia(msg, {}) as Promise<Buffer | undefined>,
-              12000,
-              'Photo download timeout'
-            );
-            if (Buffer.isBuffer(mediaBuf) && mediaBuf.length > 0) {
-              mediaAttachment = {
-                kind: 'photo',
-                buffer: mediaBuf,
+          if (Buffer.isBuffer(downloadedMediaBuf) && downloadedMediaBuf.length > 0) {
+            mediaAttachment = {
+              kind: 'photo',
+              buffer: downloadedMediaBuf,
+              fileName,
+              mimeType: 'image/jpeg',
+              sizeBytes: downloadedMediaBuf.length,
+            };
+            const headerHex = downloadedMediaBuf.subarray(0, 32).toString('hex').toUpperCase();
+            const sha256 = crypto.createHash('sha256').update(downloadedMediaBuf).digest('hex');
+            const qrPayload = decodeQrFromImageBuffer(downloadedMediaBuf);
+            if (qrPayload) {
+              contentType = 'qr';
+              report = analyzeUrlSecurity(qrPayload, 'qr');
+            } else {
+              report = inspectFileSecurity({
                 fileName,
                 mimeType: 'image/jpeg',
-                sizeBytes: mediaBuf.length,
-              };
-              const headerHex = mediaBuf.subarray(0, 32).toString('hex').toUpperCase();
-              const sha256 = crypto.createHash('sha256').update(mediaBuf).digest('hex');
-              const qrPayload = decodeQrFromImageBuffer(mediaBuf);
-              if (qrPayload) {
-                contentType = 'qr';
-                report = analyzeUrlSecurity(qrPayload, 'qr');
-              } else {
-                report = inspectFileSecurity({
-                  fileName,
-                  mimeType: 'image/jpeg',
-                  sizeBytes: mediaBuf.length,
-                  headerHex,
-                  sha256,
-                });
-              }
+                sizeBytes: downloadedMediaBuf.length,
+                headerHex,
+                sha256,
+              });
             }
-          } catch {
-            // Non-fatal download fallback
           }
-        } else if (msg.video || docMime.startsWith('video/')) {
+        } else if (hasVideo) {
           contentType = 'video';
-          const videoName = String(attrName || `video_${msg.id}.mp4`);
+          const isRound = Boolean(msg.videoNote);
+          const videoName = String(
+            attrName || (isRound ? `yumaloq_video_${msg.id}.mp4` : `video_${msg.id}.mp4`)
+          );
           const videoMime = docMime || 'video/mp4';
           fileName = videoName;
           let headerHex = '';
           let sha256: string | undefined;
-          if (docSize <= MAX_FORWARD_BYTES) {
-            try {
-              const mediaBuf = await withTimeout(
-                client.downloadMedia(msg, {}) as Promise<Buffer | undefined>,
-                15000,
-                'Video download timeout'
-              );
-              if (Buffer.isBuffer(mediaBuf) && mediaBuf.length > 0) {
-                headerHex = mediaBuf.subarray(0, 32).toString('hex').toUpperCase();
-                sha256 = crypto.createHash('sha256').update(mediaBuf).digest('hex');
-                mediaAttachment = {
-                  kind: 'video',
-                  buffer: mediaBuf,
-                  fileName: videoName,
-                  mimeType: videoMime,
-                  sizeBytes: mediaBuf.length,
-                };
-              }
-            } catch {
-              // ignore download timeout
-            }
+          if (Buffer.isBuffer(downloadedMediaBuf) && downloadedMediaBuf.length > 0) {
+            headerHex = downloadedMediaBuf.subarray(0, 32).toString('hex').toUpperCase();
+            sha256 = crypto.createHash('sha256').update(downloadedMediaBuf).digest('hex');
+            mediaAttachment = {
+              kind: isRound ? 'videoNote' : 'video',
+              buffer: downloadedMediaBuf,
+              fileName: videoName,
+              mimeType: videoMime,
+              sizeBytes: downloadedMediaBuf.length,
+            };
           }
           report = inspectFileSecurity({
             fileName: videoName,
@@ -796,7 +832,7 @@ export class UserbotManager {
             headerHex,
             sha256,
           });
-        } else if (msg.voice || msg.audio || docMime.startsWith('audio/')) {
+        } else if (hasAudio) {
           contentType = 'audio';
           const isVoice = Boolean(msg.voice);
           const audioName = String(
@@ -806,27 +842,16 @@ export class UserbotManager {
           fileName = audioName;
           let headerHex = '';
           let sha256: string | undefined;
-          if (docSize <= MAX_FORWARD_BYTES) {
-            try {
-              const mediaBuf = await withTimeout(
-                client.downloadMedia(msg, {}) as Promise<Buffer | undefined>,
-                12000,
-                'Audio download timeout'
-              );
-              if (Buffer.isBuffer(mediaBuf) && mediaBuf.length > 0) {
-                headerHex = mediaBuf.subarray(0, 32).toString('hex').toUpperCase();
-                sha256 = crypto.createHash('sha256').update(mediaBuf).digest('hex');
-                mediaAttachment = {
-                  kind: isVoice ? 'voice' : 'audio',
-                  buffer: mediaBuf,
-                  fileName: audioName,
-                  mimeType: audioMime,
-                  sizeBytes: mediaBuf.length,
-                };
-              }
-            } catch {
-              // ignore download timeout
-            }
+          if (Buffer.isBuffer(downloadedMediaBuf) && downloadedMediaBuf.length > 0) {
+            headerHex = downloadedMediaBuf.subarray(0, 32).toString('hex').toUpperCase();
+            sha256 = crypto.createHash('sha256').update(downloadedMediaBuf).digest('hex');
+            mediaAttachment = {
+              kind: isVoice ? 'voice' : 'audio',
+              buffer: downloadedMediaBuf,
+              fileName: audioName,
+              mimeType: audioMime,
+              sizeBytes: downloadedMediaBuf.length,
+            };
           }
           report = inspectFileSecurity({
             fileName: audioName,
@@ -835,34 +860,23 @@ export class UserbotManager {
             headerHex,
             sha256,
           });
-        } else if (msg.document) {
+        } else if (hasDoc) {
           contentType = 'fayl';
           const docName = String(attrName || `fayl_${msg.id}.bin`);
           const mime = docMime || 'application/octet-stream';
           fileName = docName;
           let headerHex = '';
           let sha256: string | undefined;
-          if (docSize <= MAX_FORWARD_BYTES) {
-            try {
-              const buf = await withTimeout(
-                client.downloadMedia(msg, {}) as Promise<Buffer | undefined>,
-                15000,
-                'File download timeout'
-              );
-              if (Buffer.isBuffer(buf) && buf.length > 0) {
-                headerHex = buf.subarray(0, 32).toString('hex').toUpperCase();
-                sha256 = crypto.createHash('sha256').update(buf).digest('hex');
-                mediaAttachment = {
-                  kind: 'document',
-                  buffer: buf,
-                  fileName: docName,
-                  mimeType: mime,
-                  sizeBytes: buf.length,
-                };
-              }
-            } catch {
-              // ignore download failure
-            }
+          if (Buffer.isBuffer(downloadedMediaBuf) && downloadedMediaBuf.length > 0) {
+            headerHex = downloadedMediaBuf.subarray(0, 32).toString('hex').toUpperCase();
+            sha256 = crypto.createHash('sha256').update(downloadedMediaBuf).digest('hex');
+            mediaAttachment = {
+              kind: 'document',
+              buffer: downloadedMediaBuf,
+              fileName: docName,
+              mimeType: mime,
+              sizeBytes: downloadedMediaBuf.length,
+            };
           }
           report = inspectFileSecurity({
             fileName: docName,
@@ -882,7 +896,9 @@ export class UserbotManager {
           contentType === 'rasm'
             ? 'Rasm'
             : contentType === 'video'
-            ? 'Video'
+            ? msg.videoNote
+              ? 'Yumaloq video'
+              : 'Video'
             : contentType === 'audio'
             ? msg.voice
               ? 'Ovozli xabar'
@@ -941,21 +957,27 @@ export class UserbotManager {
           timestamp: new Date().toISOString(),
         };
 
-        await this.onAlertCallback({
-          post,
-          report,
-          media: mediaAttachment,
-          senderGuard: {
-            fullName,
-            telegramId,
-            username,
-            phone,
-            contentType,
-            previewText: textBody ? textBody.slice(0, 300) : undefined,
-            fileName,
-          },
-          targetTelegramId: session.telegramId,
-        });
+        await withTimeout(
+          Promise.resolve(
+            this.onAlertCallback({
+              post,
+              report,
+              media: mediaAttachment,
+              senderGuard: {
+                fullName,
+                telegramId,
+                username,
+                phone,
+                contentType,
+                previewText: textBody ? textBody.slice(0, 300) : undefined,
+                fileName,
+              },
+              targetTelegramId: session.telegramId,
+            })
+          ),
+          20000,
+          'Alert callback timeout'
+        );
       } catch {
         // Non-fatal incoming listener guard
       }

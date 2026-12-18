@@ -1,23 +1,41 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
   <defs>
-    <linearGradient id="glassBg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0A84FF" />
-      <stop offset="55%" stop-color="#2563EB" />
-      <stop offset="100%" stop-color="#1E3A8A" />
+    <linearGradient id="goldBg" x1="24" y1="16" x2="488" y2="496" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FDE047" />
+      <stop offset="45%" stop-color="#EAB308" />
+      <stop offset="100%" stop-color="#B45309" />
     </linearGradient>
-    <linearGradient id="glassSheen" x1="64" y1="64" x2="448" y2="448" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.45" />
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.06" />
-    </linearGradient>
+    <radialGradient id="goldGlow" cx="35%" cy="22%" r="65%">
+      <stop offset="0%" stop-color="#FEF9C3" stop-opacity="0.55" />
+      <stop offset="100%" stop-color="#B45309" stop-opacity="0" />
+    </radialGradient>
   </defs>
-  <rect width="512" height="512" rx="116" fill="url(#glassBg)" />
-  <rect x="36" y="36" width="440" height="440" rx="92" fill="url(#glassSheen)" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="4" />
-  <rect x="132" y="140" width="248" height="232" rx="44" fill="#FFFFFF" fill-opacity="0.92" />
-  <rect x="132" y="140" width="248" height="68" rx="34" fill="#DBEAFE" />
-  <circle cx="196" cy="140" r="14" fill="#1D4ED8" />
-  <circle cx="316" cy="140" r="14" fill="#1D4ED8" />
-  <rect x="172" y="242" width="168" height="22" rx="11" fill="#2563EB" />
-  <rect x="172" y="284" width="118" height="22" rx="11" fill="#60A5FA" />
-  <circle cx="326" cy="295" r="24" fill="#059669" />
-  <path d="M315 295l7 7 15-15" stroke="#FFFFFF" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" />
+  <rect width="512" height="512" rx="116" fill="url(#goldBg)" />
+  <rect width="512" height="512" rx="116" fill="url(#goldGlow)" />
+  <rect x="20" y="20" width="472" height="472" rx="100" stroke="#FFFFFF" stroke-opacity="0.32" stroke-width="4" />
+
+  <!-- Crisp Pure White Owl Icon -->
+  <!-- Ear tufts + Head + Rounded Body -->
+  <path d="M164 148C144 108 164 92 200 124C218 117 236 113 256 113C276 113 294 117 312 124C348 92 368 108 348 148C374 176 386 216 384 264C381 344 330 398 256 414C182 398 131 344 128 264C126 216 138 176 164 148Z" fill="#FFFFFF" />
+  <!-- Swept Wing Accents -->
+  <path d="M126 248C104 286 110 338 150 374C140 334 141 288 152 252Z" fill="#FFFFFF" />
+  <path d="M386 248C408 286 402 338 362 374C372 334 371 288 360 252Z" fill="#FFFFFF" />
+
+  <!-- Large Expressive Owl Eyes -->
+  <circle cx="204" cy="216" r="42" fill="#B45309" />
+  <circle cx="308" cy="216" r="42" fill="#B45309" />
+  <circle cx="204" cy="216" r="25" fill="#FFFFFF" />
+  <circle cx="308" cy="216" r="25" fill="#FFFFFF" />
+  <circle cx="207" cy="218" r="14" fill="#78350F" />
+  <circle cx="305" cy="218" r="14" fill="#78350F" />
+  <circle cx="215" cy="208" r="6" fill="#FFFFFF" />
+  <circle cx="313" cy="208" r="6" fill="#FFFFFF" />
+
+  <!-- Golden Diamond Beak -->
+  <path d="M256 234L237 262L256 286L275 262Z" fill="#D97706" />
+
+  <!-- Minimalist Vertical Feather Plumes -->
+  <rect x="218" y="322" width="14" height="36" rx="7" fill="#CA8A04" fill-opacity="0.72" />
+  <rect x="249" y="314" width="14" height="48" rx="7" fill="#CA8A04" fill-opacity="0.82" />
+  <rect x="280" y="322" width="14" height="36" rx="7" fill="#CA8A04" fill-opacity="0.72" />
 </svg>

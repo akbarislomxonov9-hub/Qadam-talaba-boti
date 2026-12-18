@@ -15,7 +15,6 @@ import {
   Send,
   ShieldAlert,
   ShieldCheck,
-  Smartphone,
   Sparkles,
   Upload,
   UserCheck,
@@ -73,7 +72,7 @@ interface TelegramBotStudioProps {
   currentGpa: number;
   messages: BotMessage[];
   onAppendMessage: (msg: BotMessage) => void;
-  onOpenMiniApp: () => void;
+  onNavigateToSection?: (sectionId: string) => void;
   onOpenAuthModal: (purpose: 'login' | 'link') => void;
   onSessionConnected?: (token: string, session: TelegramSessionUser) => void;
   telegramChatId: string;
@@ -262,13 +261,13 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
   currentGpa,
   messages,
   onAppendMessage,
-  onOpenMiniApp,
+  onNavigateToSection,
   onOpenAuthModal,
   onSessionConnected,
   telegramChatId,
   onChangeTelegramChatId,
 }) => {
-  const [botView, setBotView] = useState<'chat' | 'security' | 'intro' | 'profile'>('chat');
+  const [botView, setBotView] = useState<'chat' | 'security' | 'admin' | 'intro' | 'profile'>('chat');
   const [commandInput, setCommandInput] = useState('');
   const [botStatus, setBotStatus] = useState<{
     liveConnected: boolean;
@@ -280,6 +279,18 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
     monitoredMessagesCount?: number;
     offlineReady?: boolean;
   }>({ liveConnected: false, botUsername: null, hasDefaultChatId: false });
+
+  // Admin IDs & Mandatory Channels state
+  const [adminIds, setAdminIds] = useState<string[]>([]);
+  const [mandatoryChannels, setMandatoryChannels] = useState<
+    Array<{ id: string; username?: string; title: string; inviteLink: string; addedAt: string }>
+  >([]);
+  const [newAdminId, setNewAdminId] = useState('');
+  const [newChannelRef, setNewChannelRef] = useState('');
+  const [newChannelTitle, setNewChannelTitle] = useState('');
+  const [newChannelInvite, setNewChannelInvite] = useState('');
+  const [adminFeedback, setAdminFeedback] = useState<string | null>(null);
+  const [adminSaving, setAdminSaving] = useState(false);
 
   const [profile, setProfile] = useState<BotProfileState>(DEFAULT_PROFILE_STATE);
   const [editName, setEditName] = useState(DEFAULT_PROFILE_STATE.name);
@@ -337,7 +348,36 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
         }
       })
       .catch(() => null);
+
+    fetch('/api/bot/admin-channels')
+      .then((r) => r.json())
+      .then((d) => {
+        if (Array.isArray(d?.adminIds)) setAdminIds(d.adminIds);
+        if (Array.isArray(d?.channels)) setMandatoryChannels(d.channels);
+      })
+      .catch(() => null);
   }, []);
+
+  const handleAdminAction = async (body: Record<string, unknown>, successMsg: string) => {
+    setAdminSaving(true);
+    setAdminFeedback(null);
+    try {
+      const res = await safePostJson<{
+        adminIds: string[];
+        channels: Array<{ id: string; username?: string; title: string; inviteLink: string; addedAt: string }>;
+      }>('/api/bot/admin-channels', body);
+      if (!res.ok || !res.data) {
+        setAdminFeedback(res.error || 'Saqlashda xatolik yuz berdi');
+        return false;
+      }
+      setAdminIds(res.data.adminIds || []);
+      setMandatoryChannels(res.data.channels || []);
+      setAdminFeedback(successMsg);
+      return true;
+    } finally {
+      setAdminSaving(false);
+    }
+  };
 
   useEffect(() => {
     if (botView === 'chat') {
@@ -502,6 +542,14 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
       cmd.startsWith('/kalkulyator') ||
       cmd.startsWith('/gpa') ||
       cmd.startsWith('/nazorat') ||
+      cmd.startsWith('/viktorina') ||
+      cmd.startsWith('/oyin') ||
+      cmd.startsWith('/flashcard') ||
+      cmd.startsWith('/kunlik_reja') ||
+      cmd.startsWith('/motivatsiya') ||
+      cmd.startsWith('/id') ||
+      cmd.startsWith('/admin') ||
+      cmd.startsWith('/kanal') ||
       cmd.startsWith('/yordam') ||
       /^\+?\d[\d\s\-()]{4,}$/.test(cmd) ||
       messages.slice(-1)[0]?.command?.startsWith('/profil');
@@ -537,6 +585,10 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
       setBotView('security');
       return;
     }
+    if (callbackData === 'menu_admin' || callbackData === 'admin_list_channels') {
+      setBotView('admin');
+      return;
+    }
     if (callbackData === 'menu_profile_link') {
       setBotView('chat');
       void sendToServerBotChat('/profil');
@@ -555,6 +607,71 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
     if (callbackData === 'menu_owl') {
       setBotView('chat');
       void sendToServerBotChat('/boyqush');
+      return;
+    }
+    if (callbackData === 'menu_quiz') {
+      setBotView('chat');
+      void sendToServerBotChat('/viktorina');
+      return;
+    }
+    if (callbackData.startsWith('quiz_ans:')) {
+      const [, , picked] = callbackData.split(':');
+      setBotView('chat');
+      onAppendMessage({
+        id: `quiz_local_${Date.now()}`,
+        sender: 'bot',
+        command: '/viktorina',
+        title: 'Viktorina javobi qabul qilindi',
+        text: `${['A', 'B', 'C', 'D'][Number(picked)] || 'Tanlangan'} variant tanlandi! Telegram bot chatida javob va +20 XP darhol hisoblanadi. Yana savol olish uchun /viktorina yuboring.`,
+        stickerPath: STICKER_TROPHY_IMAGE,
+        buttons: [[{ text: '🔄 Yangi viktorina savoli', callbackData: 'menu_quiz', color: 'violet' }]],
+        timestamp: nowTime(),
+      });
+      return;
+    }
+    if (callbackData === 'menu_game') {
+      setBotView('chat');
+      void sendToServerBotChat('/oyin');
+      return;
+    }
+    if (callbackData.startsWith('game_ans:')) {
+      const [, correctRaw, pickedRaw] = callbackData.split(':');
+      const ok = correctRaw === pickedRaw;
+      setBotView('chat');
+      onAppendMessage({
+        id: `game_local_${Date.now()}`,
+        sender: 'bot',
+        command: '/oyin',
+        title: ok ? '⚡ To‘g‘ri! (+15 XP)' : '🔁 Yana urinib ko‘ring!',
+        text: ok ? `Zo‘r! ${correctRaw} to‘g‘ri javob.` : `To‘g‘ri javob: ${correctRaw}.`,
+        stickerPath: STICKER_TROPHY_IMAGE,
+        buttons: [[{ text: '🎲 Yangi misol', callbackData: 'menu_game', color: 'amber' }]],
+        timestamp: nowTime(),
+      });
+      return;
+    }
+    if (callbackData === 'menu_flashcard' || callbackData === 'flash_next') {
+      setBotView('chat');
+      void sendToServerBotChat('/flashcard');
+      return;
+    }
+    if (callbackData.startsWith('flash_reveal:')) {
+      setBotView('chat');
+      onAppendMessage({
+        id: `flash_rev_${Date.now()}`,
+        sender: 'bot',
+        command: '/flashcard',
+        title: 'Fleshkarta javobi ochildi',
+        text: 'Yangi fleshkarta ochish uchun «Keyingi karta» tugmasini bosing.',
+        stickerPath: STICKER_DIPLOMA_IMAGE,
+        buttons: [[{ text: '➡️ Keyingi karta', callbackData: 'menu_flashcard', color: 'cyan' }]],
+        timestamp: nowTime(),
+      });
+      return;
+    }
+    if (callbackData === 'menu_motivation') {
+      setBotView('chat');
+      void sendToServerBotChat('/motivatsiya');
       return;
     }
     if (callbackData === 'menu_guard_status') {
@@ -676,7 +793,7 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
             { text: 'Uyga vazifalar', callbackData: 'menu_homeworks', color: 'emerald' },
             { text: 'Imtihonlar', callbackData: 'menu_exams', color: 'amber' },
           ],
-          [{ text: 'Qadam Bot Appni ochish', webAppUrl: '/?mode=miniapp', color: 'azure' }],
+          [{ text: 'Dars jadvalini ochish', webAppUrl: '/#jadval-bolimi', color: 'azure' }],
         ],
         timestamp: nowTime(),
       });
@@ -700,7 +817,7 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
             { text: 'Dars jadvali', callbackData: 'menu_schedule', color: 'azure' },
             { text: 'Peshqadamlar', callbackData: 'menu_leaderboard', color: 'violet' },
           ],
-          [{ text: 'Qadam Bot Appni ochish', webAppUrl: '/?mode=miniapp', color: 'cyan' }],
+          [{ text: 'Vazifalar bo‘limiga o‘tish', webAppUrl: '/#vazifalar-bolimi', color: 'cyan' }],
         ],
         timestamp: nowTime(),
       });
@@ -723,7 +840,7 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
             { text: 'Baholarim', callbackData: 'menu_grades', color: 'cyan' },
             { text: 'Uyga vazifalar', callbackData: 'menu_homeworks', color: 'emerald' },
           ],
-          [{ text: 'Qadam Bot Appni ochish', webAppUrl: '/?mode=miniapp', color: 'azure' }],
+          [{ text: 'Imtihonlarni ko‘rish', webAppUrl: '/#vazifalar-bolimi', color: 'azure' }],
         ],
         timestamp: nowTime(),
       });
@@ -746,7 +863,7 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
             { text: 'Peshqadamlar', callbackData: 'menu_leaderboard', color: 'violet' },
             { text: 'Dars jadvali', callbackData: 'menu_schedule', color: 'azure' },
           ],
-          [{ text: 'Qadam Bot Appni ochish', webAppUrl: '/?mode=miniapp', color: 'emerald' }],
+          [{ text: 'Baholarga o‘tish', webAppUrl: '/#reyting', color: 'emerald' }],
         ],
         timestamp: nowTime(),
       });
@@ -770,7 +887,7 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
           { text: 'Xavfsizlik / QR / Link', callbackData: 'menu_security', color: 'rose' },
           { text: 'Profilni ulash', callbackData: 'menu_profile_link', color: 'emerald' },
         ],
-        [{ text: 'Qadam Bot Appni ochish', webAppUrl: '/?mode=miniapp', color: 'azure' }],
+        [{ text: 'Reytingni ko‘rish', webAppUrl: '/#reyting', color: 'azure' }],
       ],
       timestamp: nowTime(),
     });
@@ -1179,6 +1296,7 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
               [
                 ['chat', 'Chat', 'azure'],
                 ['security', 'Xavfsizlik', 'rose'],
+                ['admin', 'Admin & Kanallar', 'amber'],
                 ['intro', 'Kirish', 'violet'],
                 ['profile', 'Profil & Bio', 'emerald'],
               ] as const
@@ -1203,7 +1321,9 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
         {botView === 'chat' && (
           <>
             <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
-              {messages.map((msg) => (
+              {messages.map((msg) => {
+                const mediaSrc = msg.mediaPreview?.mediaUrl || msg.mediaPreview?.dataUrl || '';
+                return (
                 <motion.div
                   key={msg.id}
                   initial={{ opacity: 0, y: 10 }}
@@ -1215,29 +1335,47 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
                 >
                   {msg.sender === 'bot' && msg.mediaPreview && (
                     <div className="max-w-xs sm:max-w-sm rounded-3xl overflow-hidden liquid-glass p-2 shadow-lg space-y-2">
-                      {msg.mediaPreview.kind === 'photo' && msg.mediaPreview.dataUrl && (
+                      {msg.mediaPreview.kind === 'photo' && mediaSrc && (
                         <img
-                          src={msg.mediaPreview.dataUrl}
+                          src={mediaSrc}
                           alt={msg.mediaPreview.fileName || 'Kelgan rasm'}
                           className="w-full max-h-72 object-cover rounded-2xl"
                         />
                       )}
-                      {msg.mediaPreview.kind === 'video' && msg.mediaPreview.dataUrl && (
+                      {msg.mediaPreview.kind === 'video' && mediaSrc && (
                         <video
-                          src={msg.mediaPreview.dataUrl}
+                          src={mediaSrc}
                           controls
+                          playsInline
+                          preload="metadata"
                           className="w-full max-h-64 rounded-2xl bg-black"
                         />
                       )}
-                      {msg.mediaPreview.kind === 'audio' && msg.mediaPreview.dataUrl && (
-                        <audio src={msg.mediaPreview.dataUrl} controls className="w-64 sm:w-72" />
+                      {msg.mediaPreview.kind === 'audio' && mediaSrc && (
+                        <div className="p-2 space-y-1.5">
+                          <div className="text-[11px] font-mono text-slate-600 dark:text-slate-300 truncate">
+                            🎵 {msg.mediaPreview.fileName || 'Audio / Ovozli xabar'}
+                          </div>
+                          <audio src={mediaSrc} controls preload="metadata" className="w-64 sm:w-72" />
+                        </div>
                       )}
                       {msg.mediaPreview.kind === 'document' && (
-                        <div className="px-3 py-2 rounded-2xl liquid-glass-subtle flex items-center gap-2 text-xs text-slate-800 dark:text-slate-100">
-                          <FileSearch className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
-                          <span className="font-mono truncate">
-                            {msg.mediaPreview.fileName || 'Biriktirilgan fayl'}
-                          </span>
+                        <div className="px-3 py-2 rounded-2xl liquid-glass-subtle flex items-center justify-between gap-2 text-xs text-slate-800 dark:text-slate-100">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <FileSearch className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                            <span className="font-mono truncate">
+                              {msg.mediaPreview.fileName || 'Biriktirilgan fayl'}
+                            </span>
+                          </div>
+                          {mediaSrc && (
+                            <a
+                              href={mediaSrc}
+                              download={msg.mediaPreview.fileName || 'fayl'}
+                              className="text-blue-600 dark:text-blue-400 font-semibold shrink-0 hover:underline"
+                            >
+                              Yuklash
+                            </a>
+                          )}
                         </div>
                       )}
                     </div>
@@ -1302,11 +1440,16 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
                             <button
                               key={bIdx}
                               type="button"
-                              onClick={() =>
-                                btn.webAppUrl
-                                  ? onOpenMiniApp()
-                                  : handleMenuCallback(btn.callbackData || 'menu_schedule')
-                              }
+                              onClick={() => {
+                                if (btn.webAppUrl) {
+                                  const anchor = btn.webAppUrl.includes('#')
+                                    ? btn.webAppUrl.split('#')[1]
+                                    : 'jadval-bolimi';
+                                  onNavigateToSection?.(anchor);
+                                } else {
+                                  handleMenuCallback(btn.callbackData || 'menu_schedule');
+                                }
+                              }}
                               className={`pro-btn liquid-transition min-h-[42px] px-3.5 py-2 rounded-2xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${getButtonColorClass(
                                 btn.color || (btn.webAppUrl ? 'azure' : 'cyan')
                               )} ${row.length === 1 ? 'sm:col-span-2' : ''}`}
@@ -1320,7 +1463,8 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
                     </div>
                   )}
                 </motion.div>
-              ))}
+                );
+              })}
               <div ref={feedEndRef} />
             </div>
 
@@ -1329,16 +1473,19 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
                 {(
                   [
                     ['/start', 'azure'],
+                    ['/viktorina', 'violet'],
+                    ['/oyin', 'amber'],
+                    ['/flashcard', 'cyan'],
+                    ['/kunlik_reja', 'emerald'],
+                    ['/motivatsiya', 'rose'],
                     ['/profil', 'emerald'],
                     ['/nazorat_holati', 'emerald'],
                     ['/eslatma 10 Dars', 'amber'],
                     ['/fokus 25', 'cyan'],
-                    ['/test Algoritmlar', 'violet'],
-                    ['/gpa 92 85 78 95', 'cyan'],
                     ['/boyqush', 'cyan'],
                     ['/stikerlar', 'violet'],
-                    ['/jadval', 'cyan'],
-                    ['/vazifalar', 'emerald'],
+                    ['/id', 'azure'],
+                    ['/admin', 'amber'],
                     ['/xavfsizlik', 'rose'],
                     ['/yordam', 'azure'],
                   ] as const
@@ -1596,6 +1743,173 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        )}
+
+        {/* VIEW 2.5: Admin & Mandatory Channel Subscriptions */}
+        {botView === 'admin' && (
+          <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5">
+            <div className="liquid-glass-subtle rounded-2xl p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-sm font-semibold text-slate-900 dark:text-white">
+                    👑 Admin Telegram ID Boshqaruvi
+                  </h4>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                    Botda <span className="font-mono">/id</span> buyrug‘ini yozib raqamli ID ingizni oling va bu yerga qo‘shing. Adminlar majburiy kanallarni botdan ham (<span className="font-mono">/kanal_qosh</span>) boshqaradi.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="text"
+                  value={newAdminId}
+                  onChange={(e) => setNewAdminId(e.target.value)}
+                  placeholder="Admin Telegram ID (masalan: 123456789)"
+                  className="flex-1 min-w-[180px] px-3.5 py-2.5 rounded-2xl liquid-glass text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                <button
+                  type="button"
+                  disabled={adminSaving || !newAdminId.trim()}
+                  onClick={async () => {
+                    const ok = await handleAdminAction(
+                      { action: 'add_admin', adminId: newAdminId.trim() },
+                      'Admin ID muvaffaqiyatli qo‘shildi!'
+                    );
+                    if (ok) setNewAdminId('');
+                  }}
+                  className="liquid-btn-amber px-4 py-2.5 rounded-2xl text-xs font-semibold min-h-[42px] cursor-pointer disabled:opacity-50"
+                >
+                  Admin qo‘shish
+                </button>
+              </div>
+              {adminIds.length > 0 ? (
+                <div className="flex flex-wrap gap-2">
+                  {adminIds.map((id) => (
+                    <div
+                      key={id}
+                      className="liquid-glass rounded-xl px-3 py-1.5 flex items-center gap-2 text-xs font-mono text-slate-800 dark:text-slate-100"
+                    >
+                      <span>👑 {id}</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleAdminAction({ action: 'remove_admin', adminId: id }, 'Admin o‘chirildi')
+                        }
+                        className="text-rose-500 hover:text-rose-700 font-bold cursor-pointer"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Hozircha admin ID kiritilmagan.
+                </p>
+              )}
+            </div>
+
+            <div className="liquid-glass-subtle rounded-2xl p-4 space-y-3">
+              <div>
+                <h4 className="text-sm font-semibold text-slate-900 dark:text-white">
+                  📢 Majburiy Obuna Kanallari
+                </h4>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                  Bu yerga kanal qo‘shilsa, oddiy foydalanuvchilar botdan foydalanish uchun avval kanallarga a’zo bo‘lishi shart bo‘ladi (botni kanalga admin qilishni unutmang).
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <input
+                  type="text"
+                  value={newChannelRef}
+                  onChange={(e) => setNewChannelRef(e.target.value)}
+                  placeholder="@kanal_nomi yoki -100..."
+                  className="px-3 py-2.5 rounded-2xl liquid-glass text-xs font-mono text-slate-900 dark:text-white"
+                />
+                <input
+                  type="text"
+                  value={newChannelTitle}
+                  onChange={(e) => setNewChannelTitle(e.target.value)}
+                  placeholder="Kanal nomi (ixtiyoriy)"
+                  className="px-3 py-2.5 rounded-2xl liquid-glass text-xs text-slate-900 dark:text-white"
+                />
+                <input
+                  type="text"
+                  value={newChannelInvite}
+                  onChange={(e) => setNewChannelInvite(e.target.value)}
+                  placeholder="https://t.me/... (ixtiyoriy)"
+                  className="px-3 py-2.5 rounded-2xl liquid-glass text-xs font-mono text-slate-900 dark:text-white"
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                {adminFeedback ? (
+                  <span className="text-xs font-medium text-emerald-700 dark:text-emerald-300">
+                    {adminFeedback}
+                  </span>
+                ) : (
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Botda ham: /kanal_qosh @kanal · /kanal_ochir @kanal
+                  </span>
+                )}
+                <button
+                  type="button"
+                  disabled={adminSaving || !newChannelRef.trim()}
+                  onClick={async () => {
+                    const ok = await handleAdminAction(
+                      {
+                        action: 'add_channel',
+                        channelRef: newChannelRef.trim(),
+                        title: newChannelTitle.trim() || undefined,
+                        inviteLink: newChannelInvite.trim() || undefined,
+                      },
+                      'Majburiy kanal saqlandi!'
+                    );
+                    if (ok) {
+                      setNewChannelRef('');
+                      setNewChannelTitle('');
+                      setNewChannelInvite('');
+                    }
+                  }}
+                  className="liquid-btn-emerald px-4 py-2.5 rounded-2xl text-xs font-semibold min-h-[42px] cursor-pointer disabled:opacity-50"
+                >
+                  Kanal qo‘shish
+                </button>
+              </div>
+
+              <div className="divide-y divide-slate-200/60 dark:divide-white/10">
+                {mandatoryChannels.length === 0 ? (
+                  <p className="py-3 text-xs text-slate-500 dark:text-slate-400">
+                    Hozircha majburiy kanal yo‘q — bot barcha uchun ochiq.
+                  </p>
+                ) : (
+                  mandatoryChannels.map((ch) => (
+                    <div key={ch.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                      <div className="min-w-0">
+                        <div className="font-semibold text-slate-900 dark:text-white truncate">
+                          {ch.title}
+                        </div>
+                        <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          {ch.username || ch.id} · {ch.inviteLink}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleAdminAction(
+                            { action: 'remove_channel', channelRef: ch.id },
+                            'Kanal o‘chirildi'
+                          )
+                        }
+                        className="px-3 py-1.5 rounded-xl bg-rose-500/15 text-rose-600 dark:text-rose-300 font-semibold cursor-pointer shrink-0"
+                      >
+                        O‘chirish
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
           </div>
         )}
 
@@ -1893,28 +2207,33 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
           </div>
         </div>
 
-        {/* Bot Bio + Mini App */}
-        <div className="liquid-glass rounded-3xl p-5 space-y-3.5">
-          <div className="flex items-center gap-3">
-            <img
-              src={profile.avatarPath || BOT_AVATAR_IMAGE}
-              alt="Qadam Bot Avatari"
-              referrerPolicy="no-referrer"
-              className="w-12 h-12 rounded-2xl object-cover shrink-0 border border-white/60"
-            />
-            <div className="min-w-0">
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-white truncate">
-                {profile.name}
-              </h3>
-              <p className="text-xs font-mono text-blue-600 dark:text-blue-400 truncate">
-                {profile.username}
-              </p>
+        {/* Animated Bot Modes & Chat ID (Replaces removed Bot App modal button) */}
+        <div className="liquid-glass rounded-3xl p-5 space-y-4 overflow-hidden relative">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <motion.img
+                animate={{ y: [0, -4, 0], rotate: [0, 2, -2, 0] }}
+                transition={{ duration: 4.5, repeat: Infinity, ease: 'easeInOut' }}
+                src={profile.avatarPath || BOT_AVATAR_IMAGE}
+                alt="Qadam Bot Avatari"
+                referrerPolicy="no-referrer"
+                className="w-12 h-12 rounded-2xl object-cover shrink-0 border border-white/60 shadow-md"
+              />
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                  {profile.name}
+                </h3>
+                <p className="text-xs font-mono text-blue-600 dark:text-blue-400 truncate">
+                  {profile.username} · 24/7 Tezkor
+                </p>
+              </div>
             </div>
+            <motion.span
+              animate={{ scale: [1, 1.25, 1], opacity: [0.7, 1, 0.7] }}
+              transition={{ duration: 2, repeat: Infinity }}
+              className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0"
+            />
           </div>
-
-          <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
-            {profile.shortDescription}
-          </p>
 
           <label className="block space-y-1">
             <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
@@ -1929,13 +2248,36 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
             />
           </label>
 
+          <div className="grid grid-cols-2 gap-2">
+            {(
+              [
+                ['/viktorina', '🧠 Viktorina', 'violet'],
+                ['/oyin', '🎮 Aql charxi', 'amber'],
+                ['/flashcard', '🃏 Fleshkarta', 'cyan'],
+                ['/motivatsiya', '🔥 Motivatsiya', 'rose'],
+              ] as const
+            ).map(([cmd, label, color], idx) => (
+              <motion.button
+                key={cmd}
+                type="button"
+                animate={{ y: [0, idx % 2 === 0 ? -3 : 3, 0] }}
+                transition={{ duration: 3.2 + idx * 0.4, repeat: Infinity, ease: 'easeInOut' }}
+                whileHover={{ scale: 1.03 }}
+                whileTap={{ scale: 0.97 }}
+                onClick={() => void triggerCommand(cmd)}
+                className={`${getButtonColorClass(color)} py-2.5 px-3 rounded-2xl text-xs font-semibold min-h-[40px] cursor-pointer`}
+              >
+                {label}
+              </motion.button>
+            ))}
+          </div>
+
           <button
             type="button"
-            onClick={onOpenMiniApp}
-            className="liquid-glass-azure liquid-transition w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-2xl text-xs font-semibold text-white min-h-[44px] cursor-pointer"
+            onClick={() => setBotView('admin')}
+            className="liquid-glass-subtle w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-2xl text-xs font-semibold text-slate-800 dark:text-slate-100 min-h-[42px] cursor-pointer hover:bg-white/80 dark:hover:bg-slate-800/70"
           >
-            <Smartphone className="w-4 h-4" />
-            Bot Appni ochish (Mini App)
+            👑 Admin &amp; Majburiy Kanallar ({mandatoryChannels.length})
           </button>
         </div>
 

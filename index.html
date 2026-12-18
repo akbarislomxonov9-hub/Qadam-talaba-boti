@@ -3,34 +3,114 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Qadam — Talabalar Dars Jadvali, Bot va Reyting</title>
+    <title>open — Talabalar Dars Jadvali, Bot va Reyting</title>
     <meta
       name="description"
-      content="Talabalar uchun iOS 18 Liquid Glass uslubidagi dars jadvali, uyga vazifa va imtihon eslatmalari, baholar nazorati, peshqadamlar jadvali hamda ulangan Telegram bot."
+      content="open talabalar uchun iOS 18 Liquid Glass uslubidagi dars jadvali, uyga vazifa va imtihon eslatmalari, baholar nazorati hamda tezkor Telegram bot platformasi."
     />
-    <meta property="og:title" content="Qadam — Talabalar Dars Jadvali, Bot va Reyting" />
+    <meta property="og:title" content="open — Talabalar Dars Jadvali, Bot va Reyting" />
     <meta
       property="og:description"
-      content="Dars jadvali, uyga vazifa va imtihon eslatmalari, baholar tahlili, peshqadamlar reytingi hamda Telegram Bot + Mini App."
+      content="Dars jadvali, uyga vazifa va imtihon eslatmalari, baholar tahlili, peshqadamlar reytingi hamda tezkor Telegram Bot."
     />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="theme-color" content="#0A84FF" />
+    <meta name="theme-color" content="#D4AF37" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-    <meta name="apple-mobile-web-app-title" content="Qadam" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="open" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="apple-touch-startup-image" href="/splash-icon.png" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="alternate icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
+    <style>
+      #open-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 99999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 18px;
+        background: radial-gradient(circle at 30% 18%, #fde047 0%, #eab308 42%, #ca8a04 76%, #a16207 100%);
+        transition: opacity 0.36s ease, transform 0.36s ease;
+      }
+      #open-splash.open-splash-hide {
+        opacity: 0;
+        transform: scale(1.03);
+        pointer-events: none;
+      }
+      .open-splash-badge {
+        width: 112px;
+        height: 112px;
+        border-radius: 30px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: rgba(255, 255, 255, 0.16);
+        border: 1.5px solid rgba(255, 255, 255, 0.42);
+        box-shadow: 0 22px 48px rgba(120, 53, 15, 0.28);
+        animation: openSplashFloat 1.8s ease-in-out infinite;
+      }
+      .open-splash-word {
+        font-family: 'Outfit', 'Plus Jakarta Sans', system-ui, sans-serif;
+        font-size: 34px;
+        font-weight: 700;
+        letter-spacing: -0.03em;
+        color: #ffffff;
+        text-shadow: 0 4px 16px rgba(120, 53, 15, 0.25);
+        text-transform: lowercase;
+      }
+      @keyframes openSplashFloat {
+        0%, 100% { transform: translateY(0px) scale(1); }
+        50% { transform: translateY(-5px) scale(1.02); }
+      }
+    </style>
   </head>
   <body>
+    <div id="open-splash" aria-hidden="true">
+      <div class="open-splash-badge">
+        <svg width="72" height="72" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M164 148C144 108 164 92 200 124C218 117 236 113 256 113C276 113 294 117 312 124C348 92 368 108 348 148C374 176 386 216 384 264C381 344 330 398 256 414C182 398 131 344 128 264C126 216 138 176 164 148Z" fill="#FFFFFF"/>
+          <path d="M126 248C104 286 110 338 150 374C140 334 141 288 152 252Z" fill="#FFFFFF"/>
+          <path d="M386 248C408 286 402 338 362 374C372 334 371 288 360 252Z" fill="#FFFFFF"/>
+          <circle cx="204" cy="216" r="42" fill="#B45309"/>
+          <circle cx="308" cy="216" r="42" fill="#B45309"/>
+          <circle cx="204" cy="216" r="25" fill="#FFFFFF"/>
+          <circle cx="308" cy="216" r="25" fill="#FFFFFF"/>
+          <circle cx="207" cy="218" r="14" fill="#78350F"/>
+          <circle cx="305" cy="218" r="14" fill="#78350F"/>
+          <circle cx="215" cy="208" r="6" fill="#FFFFFF"/>
+          <circle cx="313" cy="208" r="6" fill="#FFFFFF"/>
+          <path d="M256 234L237 262L256 286L275 262Z" fill="#D97706"/>
+          <rect x="218" y="322" width="14" height="36" rx="7" fill="#CA8A04"/>
+          <rect x="249" y="314" width="14" height="48" rx="7" fill="#CA8A04"/>
+          <rect x="280" y="322" width="14" height="36" rx="7" fill="#CA8A04"/>
+        </svg>
+      </div>
+      <div class="open-splash-word">open</div>
+    </div>
     <div id="root"></div>
+    <script>
+      window.__hideOpenSplash = function () {
+        var el = document.getElementById('open-splash');
+        if (!el || el.dataset.hiding) return;
+        el.dataset.hiding = '1';
+        el.classList.add('open-splash-hide');
+        setTimeout(function () {
+          if (el && el.parentNode) el.parentNode.removeChild(el);
+        }, 420);
+      };
+      setTimeout(window.__hideOpenSplash, 1900);
+    </script>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <script type="module" src="/src/main.tsx"></script>
   </body>

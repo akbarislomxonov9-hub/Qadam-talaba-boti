@@ -111,23 +111,68 @@ async function startServer() {
   // Connected SSE clients for automatic incoming Telegram message alerts
   const sseClients = new Set<{ res: Response; telegramId?: string }>();
 
+  // Temporary in-memory media buffer cache for streaming incoming Telegram audio/video (>2.5MB)
+  const mediaCache = new Map<
+    string,
+    { buffer: Buffer; mimeType: string; fileName: string; createdAt: number }
+  >();
+  const storeTempMedia = (buffer: Buffer, mimeType: string, fileName: string): string => {
+    const now = Date.now();
+    for (const [key, item] of mediaCache.entries()) {
+      if (now - item.createdAt > 15 * 60_000) {
+        mediaCache.delete(key);
+      }
+    }
+    let totalBytes = 0;
+    for (const item of mediaCache.values()) {
+      totalBytes += item.buffer.length;
+    }
+    while (totalBytes + buffer.length > 80 * 1024 * 1024 && mediaCache.size > 0) {
+      const oldestKey = mediaCache.keys().next().value;
+      if (!oldestKey) break;
+      const removed = mediaCache.get(oldestKey);
+      mediaCache.delete(oldestKey);
+      if (removed) totalBytes -= removed.buffer.length;
+    }
+    const id = `m_${now}_${Math.random().toString(36).slice(2, 9)}`;
+    mediaCache.set(id, { buffer, mimeType, fileName, createdAt: now });
+    return id;
+  };
+
   const userbotManager = new UserbotManager(async (alert: AutoBotAlertEvent) => {
     const sentLive = await telegramBot.dispatchIncomingGuardAlert(
       alert.targetTelegramId,
       alert.post,
       alert.media
     );
+    let mediaUrl: string | undefined;
+    if (alert.media && alert.media.buffer.length > 0) {
+      const mediaId = storeTempMedia(
+        alert.media.buffer,
+        alert.media.mimeType,
+        alert.media.fileName
+      );
+      mediaUrl = `/api/bot/media/${mediaId}`;
+    }
+
     const mediaPreview = alert.media
       ? {
-          kind: alert.media.kind === 'voice' ? 'audio' : alert.media.kind,
+          kind:
+            alert.media.kind === 'voice'
+              ? 'audio'
+              : alert.media.kind === 'videoNote'
+              ? 'video'
+              : alert.media.kind,
           fileName: alert.media.fileName,
           mimeType: alert.media.mimeType,
+          mediaUrl,
           dataUrl:
             alert.media.sizeBytes <= 2_500_000 &&
             (alert.media.kind === 'photo' ||
               alert.media.kind === 'audio' ||
               alert.media.kind === 'voice' ||
-              alert.media.kind === 'video')
+              alert.media.kind === 'video' ||
+              alert.media.kind === 'videoNote')
               ? `data:${alert.media.mimeType};base64,${alert.media.buffer.toString('base64')}`
               : undefined,
         }
@@ -195,6 +240,54 @@ async function startServer() {
     next();
   });
 
+  // Liveness & 24/7 keep-alive endpoints
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true, uptimeSec: Math.round(process.uptime()), status: 'running' });
+  });
+
+  app.get('/api/bot/keepalive', (_req, res) => {
+    userbotManager.setBotIdentity(telegramBot.getBotUsername(), telegramBot.getBotId());
+    res.json({
+      ok: true,
+      uptimeSec: Math.round(process.uptime()),
+      status: telegramBot.getStatus(),
+    });
+  });
+
+  // Stream cached incoming audio/video/document with Range support
+  app.get('/api/bot/media/:mediaId', (req, res) => {
+    const item = mediaCache.get(req.params.mediaId);
+    if (!item) {
+      res.status(404).json({ error: 'Media topilmadi yoki muddati tugagan' });
+      return;
+    }
+    const total = item.buffer.length;
+    res.setHeader('Content-Type', item.mimeType || 'application/octet-stream');
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader(
+      'Content-Disposition',
+      `inline; filename="${encodeURIComponent(item.fileName || 'media.bin')}"`
+    );
+
+    const range = req.headers.range;
+    if (range) {
+      const m = /^bytes=(\d*)-(\d*)$/.exec(range);
+      if (m) {
+        const start = m[1] ? Number(m[1]) : 0;
+        const end = m[2] ? Math.min(total - 1, Number(m[2])) : total - 1;
+        if (start >= 0 && start <= end && end < total) {
+          res.status(206);
+          res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+          res.setHeader('Content-Length', String(end - start + 1));
+          res.end(item.buffer.subarray(start, end + 1));
+          return;
+        }
+      }
+    }
+    res.setHeader('Content-Length', String(total));
+    res.end(item.buffer);
+  });
+
   // Bot health & config status (never exposes secrets)
   app.get('/api/bot/status', (_req, res) => {
     const ubStatus = userbotManager.getStatus();
@@ -205,6 +298,54 @@ async function startServer() {
       monitoredMessagesCount: ubStatus.monitoredMessagesCount,
       offlineReady: ubStatus.offlineReady,
     });
+  });
+
+  // Admin IDs & Mandatory Channel Subscriptions CRUD
+  app.get('/api/bot/admin-channels', (_req, res) => {
+    res.json(telegramBot.getAdminChannelsState());
+  });
+
+  app.post('/api/bot/admin-channels', async (req, res) => {
+    try {
+      const action = String(req.body?.action || '').trim();
+      if (action === 'add_admin') {
+        const out = telegramBot.addAdminId(String(req.body?.adminId || ''));
+        if (!out.ok) {
+          res.status(400).json({ error: out.error || 'Admin ID xato' });
+          return;
+        }
+        res.json(telegramBot.getAdminChannelsState());
+        return;
+      }
+      if (action === 'remove_admin') {
+        telegramBot.removeAdminId(String(req.body?.adminId || ''));
+        res.json(telegramBot.getAdminChannelsState());
+        return;
+      }
+      if (action === 'add_channel') {
+        const out = await telegramBot.addMandatoryChannel({
+          channelRef: String(req.body?.channelRef || ''),
+          title: typeof req.body?.title === 'string' ? req.body.title : undefined,
+          inviteLink: typeof req.body?.inviteLink === 'string' ? req.body.inviteLink : undefined,
+        });
+        if (!out.ok) {
+          res.status(400).json({ error: out.error || 'Kanal qo‘shilmadi' });
+          return;
+        }
+        res.json(telegramBot.getAdminChannelsState());
+        return;
+      }
+      if (action === 'remove_channel') {
+        telegramBot.removeMandatoryChannel(String(req.body?.channelRef || ''));
+        res.json(telegramBot.getAdminChannelsState());
+        return;
+      }
+      res.status(400).json({ error: 'Noto‘g‘ri amal (action)' });
+    } catch (error) {
+      res.status(400).json({
+        error: error instanceof Error ? error.message : 'Admin kanallarini yangilashda xatolik',
+      });
+    }
   });
 
   // Real-time SSE stream for automatic incoming Telegram alerts
@@ -632,6 +773,13 @@ async function startServer() {
     }
 
     const sentLive = await telegramBot.dispatchIncomingGuardAlert(chatId, post, attachedMedia);
+    const mediaUrl = attachedMedia
+      ? `/api/bot/media/${storeTempMedia(
+          attachedMedia.buffer,
+          attachedMedia.mimeType,
+          attachedMedia.fileName
+        )}`
+      : undefined;
     res.json({
       post: { ...post, sentLive },
       report,
@@ -640,6 +788,7 @@ async function startServer() {
             kind: attachedMedia.kind === 'voice' ? 'audio' : attachedMedia.kind,
             fileName: attachedMedia.fileName,
             mimeType: attachedMedia.mimeType,
+            mediaUrl,
             dataUrl: rawDataUrl || undefined,
           }
         : undefined,
@@ -655,7 +804,7 @@ async function startServer() {
     });
   });
 
-  // --- Schedule Document / Image Import (AI + CSV/JSON) ---
+  // --- Schedule Document / Image / PDF / Smart Text Import (AI + Deterministic Rules) ---
   app.post('/api/schedule/parse-document', async (req, res) => {
     try {
       const fileName = sanitizeText(req.body?.fileName || 'jadval.jpg', 180);
@@ -664,20 +813,27 @@ async function startServer() {
         typeof req.body?.base64Data === 'string' ? req.body.base64Data.slice(0, 7_000_000) : undefined;
       const textContent =
         typeof req.body?.textContent === 'string' ? req.body.textContent.slice(0, 30_000) : undefined;
+      const defaultDay =
+        typeof req.body?.defaultDay === 'string' ? sanitizeText(req.body.defaultDay, 20) : undefined;
 
       if (!base64Data && !textContent) {
         res.status(400).json({ error: 'Rasm, PDF yoki matnli fayl yuklang' });
         return;
       }
 
-      const items = await parseScheduleDocument({
+      const result = await parseScheduleDocument({
         fileName,
         mimeType,
         base64Data,
         textContent,
+        defaultDay: defaultDay as any,
       });
 
-      res.json({ items });
+      res.json({
+        items: result.items,
+        homeworks: result.homeworks,
+        detectedSource: result.detectedSource,
+      });
     } catch (error) {
       res.status(400).json({
         error: error instanceof Error ? error.message : 'Jadvalni o‘qishda xatolik yuz berdi',
@@ -849,7 +1005,7 @@ async function startServer() {
           { text: '✅ Bajarildi deb belgilash', callbackData: 'menu_homeworks', color: 'emerald' },
           { text: '📅 Dars jadvali', callbackData: 'menu_schedule', color: 'violet' },
         ],
-        [{ text: '✨ Mini Appda ochish', webAppUrl: `${appUrl}/?mode=miniapp`, color: 'azure' }],
+        [{ text: 'open', webAppUrl: appUrl, color: 'azure' }],
       ],
       sentLive: false,
       timestamp: new Date().toISOString(),
@@ -895,7 +1051,7 @@ async function startServer() {
           { text: '📊 Baholarni ko‘rish', callbackData: 'menu_grades', color: 'amber' },
           { text: '🏆 Peshqadamlar', callbackData: 'menu_leaderboard', color: 'cyan' },
         ],
-        [{ text: '✨ Mini Appda ochish', webAppUrl: `${appUrl}/?mode=miniapp`, color: 'azure' }],
+        [{ text: 'open', webAppUrl: appUrl, color: 'azure' }],
       ],
       sentLive: false,
       timestamp: new Date().toISOString(),
@@ -912,9 +1068,129 @@ async function startServer() {
   });
 
   if (!isProduction) {
+    // Serve a real classic Service Worker in dev mode so Chrome/Android/Desktop PWA installability passes 100%
+    app.get('/sw.js', (_req, res) => {
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Service-Worker-Allowed', '/');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.send(`
+const CACHE_NAME = 'open-pwa-v4';
+const CORE_ASSETS = [
+  '/',
+  '/manifest.webmanifest',
+  '/icon.svg',
+  '/apple-touch-icon.png',
+  '/pwa-192x192.png',
+  '/pwa-512x512.png',
+  '/pwa-maskable-512x512.png',
+  '/splash-icon.png'
+];
+
+self.addEventListener('install', (event) => {
+  self.skipWaiting();
+  event.waitUntil(
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(CORE_ASSETS)).catch(() => null)
+  );
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    Promise.all([
+      self.clients.claim(),
+      caches.keys().then((keys) =>
+        Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      )
+    ])
+  );
+});
+
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/@vite/')) return;
+
+  if (req.mode === 'navigate') {
+    event.respondWith(
+      fetch(req)
+        .then((res) => {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((c) => c.put(req, copy)).catch(() => null);
+          return res;
+        })
+        .catch(() => caches.match(req).then((r) => r || caches.match('/')))
+    );
+    return;
+  }
+
+  event.respondWith(
+    caches.match(req).then((cached) => {
+      const networkFetch = fetch(req)
+        .then((res) => {
+          if (res && res.status === 200) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((c) => c.put(req, copy)).catch(() => null);
+          }
+          return res;
+        })
+        .catch(() => cached);
+      return cached || networkFetch;
+    })
+  );
+});
+`);
+    });
+
+    // Serve a clean WebSocket-free /@vite/client shim when HMR is disabled behind HTTPS reverse proxy
+    app.get('/@vite/client', (_req, res) => {
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.send(`
+export class ErrorOverlay {}
+export function createHotContext() {
+  return {
+    accept() {},
+    prune() {},
+    dispose() {},
+    invalidate() {},
+    decline() {},
+    on() {},
+    off() {},
+    send() {},
+  };
+}
+export function injectQuery(url) { return url; }
+const sheetsMap = new Map();
+export function updateStyle(id, content) {
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    style.textContent = content;
+    document.head.appendChild(style);
+    sheetsMap.set(id, style);
+  } else {
+    style.textContent = content;
+  }
+}
+export function removeStyle(id) {
+  const style = sheetsMap.get(id);
+  if (style) {
+    document.head.removeChild(style);
+    sheetsMap.delete(id);
+  }
+}
+`);
+    });
+
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: false,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -927,8 +1203,23 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Qadam server running on http://0.0.0.0:${PORT}`);
+    console.log(`open server running on http://0.0.0.0:${PORT}`);
+
+    // 24/7 keep-alive heartbeat so bot polling & userbot identity stay warm continuously
+    const keepAliveTimer = setInterval(() => {
+      userbotManager.setBotIdentity(telegramBot.getBotUsername(), telegramBot.getBotId());
+      void fetch(`http://127.0.0.1:${PORT}/api/health`).catch(() => null);
+    }, 45000);
+    keepAliveTimer.unref?.();
   });
 }
+
+// Non-fatal process-level error guards so transient network drops never crash the 24/7 bot
+process.on('unhandledRejection', (err) => {
+  console.warn('[open-24/7] Unhandled rejection caught:', err instanceof Error ? err.message : err);
+});
+process.on('uncaughtException', (err) => {
+  console.warn('[open-24/7] Uncaught exception caught:', err instanceof Error ? err.message : err);
+});
 
 void startServer();

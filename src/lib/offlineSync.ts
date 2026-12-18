@@ -111,10 +111,10 @@ export async function warmOfflineCache(): Promise<number> {
   const urls = Array.from(
     new Set([
       '/',
-      '/?mode=miniapp',
       '/manifest.webmanifest',
       '/icon.svg',
       '/apple-touch-icon.png',
+      '/splash-icon.png',
       '/pwa-192x192.png',
       '/pwa-512x512.png',
       '/pwa-maskable-512x512.png',

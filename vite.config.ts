@@ -15,18 +15,19 @@ export default defineConfig(() => {
         includeAssets: [
           'icon.svg',
           'apple-touch-icon.png',
+          'splash-icon.png',
           'pwa-192x192.png',
           'pwa-512x512.png',
           'pwa-maskable-512x512.png',
         ],
         manifest: {
           id: '/',
-          name: 'Qadam — Talaba Jadvali va Bot',
-          short_name: 'Qadam',
+          name: 'open — Talaba Jadvali va Bot',
+          short_name: 'open',
           description:
             'Dars jadvali, uyga vazifalar, imtihon eslatmalari, baholar va Telegram bot ilovasi — oflayn rejimda ham ishlaydi.',
-          theme_color: '#0A84FF',
-          background_color: '#F2F6FC',
+          theme_color: '#D4AF37',
+          background_color: '#D4AF37',
           display: 'standalone',
           display_override: ['window-controls-overlay', 'standalone'],
           orientation: 'any',
@@ -42,9 +43,9 @@ export default defineConfig(() => {
               icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
             },
             {
-              name: 'Bot Mini App',
-              short_name: 'Bot App',
-              url: '/?mode=miniapp',
+              name: 'Telegram Bot Studio',
+              short_name: 'Bot',
+              url: '/#bot-bolimi',
               icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
             },
           ],
@@ -139,7 +140,7 @@ export default defineConfig(() => {
         },
         devOptions: {
           enabled: true,
-          type: 'module',
+          type: 'classic',
           navigateFallback: '/',
         },
       }),
@@ -168,7 +169,8 @@ export default defineConfig(() => {
       },
     },
     server: {
-      hmr: process.env.DISABLE_HMR !== 'true',
+      hmr: false as const,
+      ws: false as const,
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
     },
   };

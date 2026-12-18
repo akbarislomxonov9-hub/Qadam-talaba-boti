@@ -4,21 +4,34 @@ import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import './index.css';
 
+function markOfflineReady() {
+  try {
+    localStorage.setItem('qadam_pwa_offline_ready', '1');
+  } catch {
+    // Ignore storage errors
+  }
+  window.dispatchEvent(new CustomEvent('qadam:pwa-offline-ready'));
+}
+
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-  registerSW({
-    immediate: true,
-    onOfflineReady() {
-      try {
-        localStorage.setItem('qadam_pwa_offline_ready', '1');
-      } catch {
-        // Ignore storage errors
-      }
-      window.dispatchEvent(new CustomEvent('qadam:pwa-offline-ready'));
-    },
-    onNeedRefresh() {
-      window.dispatchEvent(new CustomEvent('qadam:pwa-need-refresh'));
-    },
-  });
+  if (import.meta.env.DEV) {
+    navigator.serviceWorker
+      .register('/sw.js', { scope: '/' })
+      .then((reg) => {
+        if (reg.active || reg.installing || reg.waiting) {
+          markOfflineReady();
+        }
+      })
+      .catch(() => null);
+  } else {
+    registerSW({
+      immediate: true,
+      onOfflineReady: markOfflineReady,
+      onNeedRefresh() {
+        window.dispatchEvent(new CustomEvent('qadam:pwa-need-refresh'));
+      },
+    });
+  }
 }
 
 createRoot(document.getElementById('root')!).render(

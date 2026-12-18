@@ -224,12 +224,122 @@ interface ScheduledReminderItem {
   triggerAt: number;
 }
 
+export interface MandatoryChannelItem {
+  id: string;
+  username?: string;
+  title: string;
+  inviteLink: string;
+  addedAt: string;
+}
+
+interface AdminChannelsDiskState {
+  adminIds: string[];
+  channels: MandatoryChannelItem[];
+}
+
 interface InBotLinkConversationState {
   step: 'await_phone' | 'await_code' | 'await_2fa';
   challengeId?: string;
   phone?: string;
   updatedAt: number;
 }
+
+interface QuizQuestionItem {
+  question: string;
+  options: [string, string, string, string];
+  correctIndex: number;
+  topic: string;
+}
+
+const QUIZ_BANK: QuizQuestionItem[] = [
+  {
+    topic: 'Informatika',
+    question: 'Binary Search (ikkilik qidiruv) algoritmining o‘rtacha va eng yomon vaqt murakkabligi qanday?',
+    options: ['O(n)', 'O(log n)', 'O(n log n)', 'O(1)'],
+    correctIndex: 1,
+  },
+  {
+    topic: 'Ona tili',
+    question: 'Qaysi gapda ega va kesim moslashuvi to‘liq saqlangan?',
+    options: [
+      'Talabalar kutubxonada dars tayyorlashyapti.',
+      'Kitoblar stol ustida yotibdi edi.',
+      'Biz ertaga musobaqaga boraman.',
+      'Sen va men do‘stlarimizdir.',
+    ],
+    correctIndex: 0,
+  },
+  {
+    topic: 'Matematika',
+    question: 'f(x) = 3x² + 4x - 5 funksiyaning birinchi tartibli hosilasi f\'(x) nechaga teng?',
+    options: ['3x + 4', '6x + 4', '6x - 5', 'x³ + 2x²'],
+    correctIndex: 1,
+  },
+  {
+    topic: 'Kiberxavfsizlik',
+    question: 'Fishing hujumidan himoyalanishning eng samarali birinchi qadami qaysi?',
+    options: [
+      'Noma’lum .apk faylni ochib ko‘rish',
+      'Parolni do‘stlarga yuborish',
+      'Domen manzili, HTTPS va yuboruvchi ID ni tekshirish',
+      '2FA ni o‘chirib qo‘yish',
+    ],
+    correctIndex: 2,
+  },
+  {
+    topic: 'Fizika',
+    question: 'Xalqaro birliklar tizimida (SI) elektr kuchlanishning o‘lchov birligi nima?',
+    options: ['Amper (A)', 'Volt (V)', 'Om (Ω)', 'Vatt (W)'],
+    correctIndex: 1,
+  },
+  {
+    topic: 'Ingliz tili',
+    question: '"Consistent" so‘zining o‘zbekcha eng aniq tarjimasi qaysi?',
+    options: ['Tasodifiy', 'Izchil / Barqaror', 'Shoshilinch', 'Murakkab'],
+    correctIndex: 1,
+  },
+  {
+    topic: 'Algoritmlar',
+    question: 'FIFO (First-In, First-Out) tamoyili asosida ishlaydigan ma’lumotlar tuzilmasi qaysi?',
+    options: ['Stack (Stek)', 'Queue (Navbat)', 'Binary Tree', 'Hash Set'],
+    correctIndex: 1,
+  },
+];
+
+const FLASHCARD_BANK: Array<{ subject: string; question: string; answer: string }> = [
+  {
+    subject: 'Ona tili',
+    question: 'Sifatdosh nima va qaysi qo‘shimchalar bilan yasaladi?',
+    answer: 'Fe’lning sifatga xoslangan shakli: -gan (-kan, -qan), -ydigan, -ar (-r), -uvchi (-ovchi).',
+  },
+  {
+    subject: 'Algoritmlar',
+    question: 'QuickSort va MergeSort algoritmlarining farqi nimada?',
+    answer: 'MergeSort doimo O(n log n) kafolatlaydi va qo‘shimcha xotira ishlatadi; QuickSort esa joyida (in-place) tez ishlaydi.',
+  },
+  {
+    subject: 'Kiberxavfsizlik',
+    question: '2FA (Ikki bosqichli tasdiqlash) nima uchun kerak?',
+    answer: 'Parol o‘g‘irlansa ham, ikkinchi tasdiqlovchi kod yoki bulutli parolsiz hisobga kirishni to‘xtatadi.',
+  },
+  {
+    subject: 'Matematika',
+    question: 'Pifagor teoremasi formulasi qanday yoziladi?',
+    answer: 'To‘g‘ri burchakli uchburchakda gipotenuza kvadrati katetlar kvadratlari yig‘indisiga teng: c² = a² + b².',
+  },
+  {
+    subject: 'Ingliz tili',
+    question: 'Present Perfect zamoni qachon ishlatiladi?',
+    answer: 'O‘tmishda boshlangan yoki yaqinda tugab, natijasi hozir ko‘rinib turgan harakatlar uchun (have/has + V3).',
+  },
+];
+
+const MOTIVATION_QUOTES = [
+  'Har kuni atigi 1% yaxshilanish yil oxirida sizni 37 barobar kuchliroq qiladi. Bugungi 25 daqiqa fokusni boshlang!',
+  'Buyuk natijalar bir kechada emas, har kuni qoldirilmay bajarilgan kichik qadamlardan (Qadam) tug‘iladi.',
+  'Bugun o‘rgangan 1 ta yangi mavzu ertangi imtihonda sizga eng katta ishonchni beradi.',
+  'Charchaganingizda to‘xtamang — 5 daqiqa tanaffus qiling va davom eting. G‘alaba sabrli talabalarniki!',
+];
 
 export class TelegramBotService {
   private token: string | null = null;
@@ -240,6 +350,7 @@ export class TelegramBotService {
   private pollGeneration = 0;
   private lastPollTickAt = 0;
   private watchdogTimer: NodeJS.Timeout | null = null;
+  private keepAliveTimer: NodeJS.Timeout | null = null;
   private reminderTimer: NodeJS.Timeout | null = null;
   private lastUpdateId = 0;
   private profile: BotProfileConfig = { ...DEFAULT_BOT_PROFILE };
@@ -247,9 +358,17 @@ export class TelegramBotService {
   private linkStates = new Map<string, InBotLinkConversationState>();
   private chatQueues = new Map<string, Promise<void>>();
   private processedUpdateIds = new Set<number>();
+  private cachedPhotoFileIds = new Map<BotStickerKey, string>();
+  private quizScores = new Map<string, { score: number; streak: number }>();
+  private adminIds = new Set<string>();
+  private mandatoryChannels: MandatoryChannelItem[] = [];
   private scheduledReminders: ScheduledReminderItem[] = [];
   private chatsStorePath = path.resolve(process.cwd(), '.qadam-tg-chats.json');
   private remindersStorePath = path.resolve(process.cwd(), '.qadam-reminders.json');
+  private channelsStorePath = path.resolve(process.cwd(), '.qadam-channels.json');
+  private stickerCachePath = path.resolve(process.cwd(), '.qadam-sticker-ids.json');
+  private offsetStorePath = path.resolve(process.cwd(), '.qadam-poll-offset.json');
+  private lastOffsetSavedAt = 0;
   private otpDeepLinkHandler: OtpDeepLinkHandler | null = null;
   private userbotBridge: UserbotBotBridge | null = null;
   private owlHandler: BotOwlQuestionHandler | null = null;
@@ -264,9 +383,46 @@ export class TelegramBotService {
     }
     if (isValidChatId(envChatId)) {
       this.defaultChatId = envChatId;
+      this.adminIds.add(envChatId);
+    }
+    const envAdmins = (process.env.ADMIN_TELEGRAM_ID || '').split(',');
+    for (const raw of envAdmins) {
+      if (isValidChatId(raw)) {
+        this.adminIds.add(raw.trim());
+      }
     }
     this.loadUsernameRegistry();
     this.loadRemindersFromDisk();
+    this.loadAdminChannelsFromDisk();
+    this.loadStickerFileIdsFromDisk();
+    this.loadPollOffsetFromDisk();
+  }
+
+  private loadPollOffsetFromDisk(): void {
+    try {
+      if (!fs.existsSync(this.offsetStorePath)) return;
+      const raw = JSON.parse(fs.readFileSync(this.offsetStorePath, 'utf8'));
+      if (typeof raw?.lastUpdateId === 'number' && raw.lastUpdateId > 0) {
+        this.lastUpdateId = raw.lastUpdateId;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  private savePollOffsetToDisk(force = false): void {
+    const now = Date.now();
+    if (!force && now - this.lastOffsetSavedAt < 5000) return;
+    this.lastOffsetSavedAt = now;
+    try {
+      fs.writeFileSync(
+        this.offsetStorePath,
+        JSON.stringify({ lastUpdateId: this.lastUpdateId }),
+        'utf8'
+      );
+    } catch {
+      // ignore
+    }
   }
 
   public getBotUsername(): string | null {
@@ -279,6 +435,248 @@ export class TelegramBotService {
 
   public setGuardControl(handler: BotGuardControlHandler): void {
     this.guardControl = handler;
+  }
+
+  private loadStickerFileIdsFromDisk(): void {
+    try {
+      if (!fs.existsSync(this.stickerCachePath)) return;
+      const raw = JSON.parse(fs.readFileSync(this.stickerCachePath, 'utf8'));
+      if (raw && typeof raw === 'object') {
+        for (const [k, v] of Object.entries(raw)) {
+          if (k in STICKER_PATHS && typeof v === 'string' && v.trim()) {
+            this.cachedPhotoFileIds.set(k as BotStickerKey, v.trim());
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  private saveStickerFileIdsToDisk(): void {
+    try {
+      fs.writeFileSync(
+        this.stickerCachePath,
+        JSON.stringify(Object.fromEntries(this.cachedPhotoFileIds.entries()), null, 2),
+        'utf8'
+      );
+    } catch {
+      // ignore
+    }
+  }
+
+  private loadAdminChannelsFromDisk(): void {
+    try {
+      if (!fs.existsSync(this.channelsStorePath)) return;
+      const raw = JSON.parse(fs.readFileSync(this.channelsStorePath, 'utf8')) as Partial<AdminChannelsDiskState>;
+      if (Array.isArray(raw?.adminIds)) {
+        for (const id of raw.adminIds) {
+          if (isValidChatId(id)) this.adminIds.add(id.trim());
+        }
+      }
+      if (Array.isArray(raw?.channels)) {
+        this.mandatoryChannels = raw.channels.filter(
+          (c) => c && typeof c.id === 'string' && typeof c.title === 'string' && typeof c.inviteLink === 'string'
+        );
+      }
+    } catch {
+      this.mandatoryChannels = [];
+    }
+  }
+
+  private saveAdminChannelsToDisk(): void {
+    try {
+      const data: AdminChannelsDiskState = {
+        adminIds: Array.from(this.adminIds),
+        channels: this.mandatoryChannels,
+      };
+      fs.writeFileSync(this.channelsStorePath, JSON.stringify(data, null, 2), 'utf8');
+    } catch {
+      // ignore
+    }
+  }
+
+  public isAdminUser(telegramId?: string): boolean {
+    if (!telegramId) return false;
+    return this.adminIds.has(telegramId.trim());
+  }
+
+  public getAdminChannelsState() {
+    return {
+      adminIds: Array.from(this.adminIds),
+      channels: this.mandatoryChannels,
+    };
+  }
+
+  public addAdminId(rawId: string): { ok: boolean; adminIds: string[]; error?: string } {
+    const clean = typeof rawId === 'string' ? rawId.trim() : '';
+    if (!isValidChatId(clean)) {
+      return { ok: false, adminIds: Array.from(this.adminIds), error: 'Noto‘g‘ri Telegram ID (faqat raqamlar kiriting).' };
+    }
+    this.adminIds.add(clean);
+    this.saveAdminChannelsToDisk();
+    return { ok: true, adminIds: Array.from(this.adminIds) };
+  }
+
+  public removeAdminId(rawId: string): { adminIds: string[] } {
+    const clean = typeof rawId === 'string' ? rawId.trim() : '';
+    this.adminIds.delete(clean);
+    this.saveAdminChannelsToDisk();
+    return { adminIds: Array.from(this.adminIds) };
+  }
+
+  public async addMandatoryChannel(params: {
+    channelRef: string;
+    title?: string;
+    inviteLink?: string;
+  }): Promise<{ ok: boolean; channel?: MandatoryChannelItem; channels: MandatoryChannelItem[]; error?: string }> {
+    const raw = sanitizeText(params.channelRef, 120);
+    if (!raw) {
+      return { ok: false, channels: this.mandatoryChannels, error: 'Kanal @username yoki ID sini kiriting.' };
+    }
+
+    let normalizedRef = raw
+      .replace(/^https?:\/\/t\.me\//i, '@')
+      .replace(/^t\.me\//i, '@')
+      .replace(/\s+/g, '');
+
+    if (!normalizedRef.startsWith('@') && !CHAT_ID_PATTERN.test(normalizedRef)) {
+      normalizedRef = `@${normalizedRef.replace(/^@+/, '')}`;
+    }
+
+    let id = normalizedRef;
+    let username = normalizedRef.startsWith('@') ? normalizedRef : undefined;
+    let title = sanitizeText(params.title || '', 80) || normalizedRef;
+    let inviteLink =
+      typeof params.inviteLink === 'string' && /^https?:\/\//i.test(params.inviteLink.trim())
+        ? params.inviteLink.trim()
+        : username
+        ? `https://t.me/${username.slice(1)}`
+        : '';
+
+    if (this.token) {
+      try {
+        const chatInfo = await this.callTelegram('getChat', { chat_id: normalizedRef }, 7000);
+        if (chatInfo?.ok && chatInfo.result?.id) {
+          id = String(chatInfo.result.id);
+          if (chatInfo.result.username) {
+            username = `@${String(chatInfo.result.username)}`;
+            if (!inviteLink) inviteLink = `https://t.me/${String(chatInfo.result.username)}`;
+          }
+          if (chatInfo.result.title && !params.title) {
+            title = sanitizeText(chatInfo.result.title, 80) || title;
+          }
+          if (!inviteLink && chatInfo.result.invite_link) {
+            inviteLink = String(chatInfo.result.invite_link);
+          }
+        }
+      } catch {
+        // Allow adding channel offline/pre-verification so admin can save it cleanly
+      }
+    }
+
+    if (!inviteLink) {
+      inviteLink = username ? `https://t.me/${username.slice(1)}` : 'https://t.me/';
+    }
+
+    const item: MandatoryChannelItem = {
+      id,
+      username,
+      title,
+      inviteLink,
+      addedAt: new Date().toISOString(),
+    };
+
+    const existingIdx = this.mandatoryChannels.findIndex(
+      (c) =>
+        c.id.toLowerCase() === item.id.toLowerCase() ||
+        (item.username && c.username?.toLowerCase() === item.username.toLowerCase())
+    );
+    if (existingIdx >= 0) {
+      this.mandatoryChannels[existingIdx] = item;
+    } else {
+      this.mandatoryChannels.push(item);
+    }
+    this.saveAdminChannelsToDisk();
+    return { ok: true, channel: item, channels: this.mandatoryChannels };
+  }
+
+  public removeMandatoryChannel(ref: string): { removed: boolean; channels: MandatoryChannelItem[] } {
+    const clean = sanitizeText(ref, 120).toLowerCase().replace(/^https?:\/\/t\.me\//i, '@');
+    const before = this.mandatoryChannels.length;
+    this.mandatoryChannels = this.mandatoryChannels.filter(
+      (c) =>
+        c.id.toLowerCase() !== clean &&
+        c.username?.toLowerCase() !== clean &&
+        c.username?.toLowerCase() !== `@${clean.replace(/^@+/, '')}`
+    );
+    const removed = this.mandatoryChannels.length !== before;
+    if (removed) this.saveAdminChannelsToDisk();
+    return { removed, channels: this.mandatoryChannels };
+  }
+
+  private async checkUserMandatorySubscriptions(userId: string): Promise<{
+    allowed: boolean;
+    missing: MandatoryChannelItem[];
+  }> {
+    if (!this.token || this.mandatoryChannels.length === 0 || this.isAdminUser(userId)) {
+      return { allowed: true, missing: [] };
+    }
+    const results = await Promise.all(
+      this.mandatoryChannels.map(async (ch) => {
+        try {
+          const res = await this.callTelegram(
+            'getChatMember',
+            { chat_id: ch.username || ch.id, user_id: Number(userId) || userId },
+            5000
+          );
+          if (!res?.ok) return { ch, ok: true }; // If bot isn't admin in channel yet, don't lock out everyone permanently
+          const status = String(res.result?.status || '');
+          const isMember = ['creator', 'administrator', 'member', 'restricted'].includes(status);
+          return { ch, ok: isMember };
+        } catch {
+          return { ch, ok: true };
+        }
+      })
+    );
+    const missing = results.filter((r) => !r.ok).map((r) => r.ch);
+    return { allowed: missing.length === 0, missing };
+  }
+
+  private buildSubscriptionGatePost(missing: MandatoryChannelItem[]): {
+    post: BotPostPayload;
+    telegramExtraMarkup: Record<string, unknown>;
+  } {
+    const urlRows = missing.map((ch) => [
+      {
+        text: `📢 ${ch.title} — Obuna bo‘lish`,
+        url: ch.inviteLink,
+      },
+    ]);
+    const telegramExtraMarkup = {
+      inline_keyboard: [
+        ...urlRows,
+        [{ text: '✅ Obuna bo‘ldim (Tekshirish)', callback_data: 'check_sub' }],
+      ],
+    };
+    const post: BotPostPayload = {
+      id: `sub_gate_${Date.now()}`,
+      command: '/start',
+      title: '🔒 Majburiy Obuna Kanallari',
+      text: [
+        'Botning barcha imkoniyatlaridan foydalanish uchun quyidagi kanallarga obuna bo‘ling:',
+        '',
+        ...missing.map((c, idx) => `${idx + 1}. ${c.title}${c.username ? ` (${c.username})` : ''}`),
+        '',
+        'Obuna bo‘lgach, pastdagi «✅ Obuna bo‘ldim (Tekshirish)» tugmasini bosing.',
+      ].join('\n'),
+      sticker: 'shield',
+      stickerPath: STICKER_PATHS.shield,
+      buttons: [[{ text: '✅ Obuna bo‘ldim (Tekshirish)', callbackData: 'check_sub', color: 'emerald' }]],
+      sentLive: false,
+      timestamp: new Date().toISOString(),
+    };
+    return { post, telegramExtraMarkup };
   }
 
   private loadRemindersFromDisk(): void {
@@ -353,13 +751,13 @@ export class TelegramBotService {
           sticker: rem.sticker,
           stickerPath: STICKER_PATHS[rem.sticker] || STICKER_PATHS.schedule,
           buttons: [
-            [{ text: '✨ Qadam Pro Bot Appni ochish', webAppUrl: `${getAppUrl()}/?mode=miniapp`, color: 'azure' }],
+            [{ text: 'open', webAppUrl: getAppUrl(), color: 'azure' }],
           ],
           sentLive: true,
           timestamp: new Date().toISOString(),
         }).catch(() => null);
       }
-    }, 5000);
+    }, 3000);
     this.reminderTimer.unref?.();
   }
 
@@ -468,8 +866,8 @@ export class TelegramBotService {
     await this.callTelegram('setChatMenuButton', {
       menu_button: {
         type: 'web_app',
-        text: 'Qadam Pro App',
-        web_app: { url: `${appUrl}/?mode=miniapp` },
+        text: 'open',
+        web_app: { url: appUrl },
       },
     }).catch(() => null);
   }
@@ -483,6 +881,8 @@ export class TelegramBotService {
       appUrl,
       isPrivateDevUrl: appUrl.includes('ais-dev-'),
       stickersCount: PREMIUM_STICKER_LIST.length,
+      adminIds: Array.from(this.adminIds),
+      mandatoryChannelsCount: this.mandatoryChannels.length,
     };
   }
 
@@ -549,9 +949,14 @@ export class TelegramBotService {
       }
       await this.callTelegram('setMyCommands', {
         commands: [
-          { command: 'start', description: 'Asosiy oynali menyu va Qadam Pro App' },
+          { command: 'start', description: 'Tezkor menyu va Open ilovasi' },
           { command: 'profil', description: 'Telefon raqam, kod va 2FA bilan ulash' },
           { command: 'nazorat_holati', description: '24/7 offline himoya holati va boshqaruv' },
+          { command: 'viktorina', description: 'Kunlik bilim viktorinasi (+20 XP)' },
+          { command: 'oyin', description: 'Tezkor aql charxi va hisob o‘yini' },
+          { command: 'flashcard', description: 'Interaktiv fleshkartalar mashqi' },
+          { command: 'kunlik_reja', description: 'Bugungi samarali o‘qish rejasi' },
+          { command: 'motivatsiya', description: 'Kunlik motivatsiya va quvvat' },
           { command: 'boyqush', description: 'Yordamchi Boyqush (AI talaba maslahatchi)' },
           { command: 'eslatma', description: 'Telegram eslatma taymeri (/eslatma 10 matn)' },
           { command: 'fokus', description: 'Pomodoro fokus sessiyasi (/fokus 25)' },
@@ -561,14 +966,14 @@ export class TelegramBotService {
           { command: 'kalkulyator', description: 'Matematik ifodalarni hisoblash' },
           { command: 'gpa', description: 'Ballar bo‘yicha tezkor GPA hisoblash' },
           { command: 'stikerlar', description: '15 ta Premium Liquid Glass stiker' },
-          { command: 'banner', description: 'Bot Description Picture (16:9 banner)' },
           { command: 'jadval', description: 'Bugungi dars jadvali' },
           { command: 'vazifalar', description: 'Faol uyga vazifalar' },
           { command: 'imtihonlar', description: 'Yaqin imtihon kunlari' },
           { command: 'baholar', description: 'Baholar va GPA statistikasi' },
           { command: 'reyting', description: 'Peshqadamlar jadvali' },
           { command: 'xavfsizlik', description: 'Link, QR va fayllarni tekshirish' },
-          { command: 'nimaga_ulash', description: 'Profil ulash nimaga kerak?' },
+          { command: 'admin', description: 'Admin panel va majburiy kanallar' },
+          { command: 'id', description: 'Mening Telegram ID raqamim' },
           { command: 'yordam', description: 'Barcha komandalar qo‘llanmasi' },
         ],
       });
@@ -578,7 +983,17 @@ export class TelegramBotService {
       // Keep bot polling active even if initial metadata call hits transient network error
     } finally {
       this.startPolling();
+      this.startKeepAlive();
     }
+  }
+
+  private startKeepAlive(): void {
+    if (this.keepAliveTimer || !this.token) return;
+    this.keepAliveTimer = setInterval(() => {
+      if (!this.token) return;
+      void this.callTelegram('getMe', {}, 5000).catch(() => null);
+    }, 25000);
+    this.keepAliveTimer.unref?.();
   }
 
   private async callTelegram(
@@ -605,6 +1020,21 @@ export class TelegramBotService {
 
   private async sendStickerPhoto(chatId: string, stickerKey: BotStickerKey): Promise<void> {
     if (!this.token) return;
+    const cachedId = this.cachedPhotoFileIds.get(stickerKey);
+    if (cachedId) {
+      try {
+        const fastRes = await this.callTelegram(
+          'sendPhoto',
+          { chat_id: chatId, photo: cachedId },
+          5000
+        );
+        if (fastRes?.ok) return;
+        this.cachedPhotoFileIds.delete(stickerKey);
+      } catch {
+        this.cachedPhotoFileIds.delete(stickerKey);
+      }
+    }
+
     const rel = (STICKER_PATHS[stickerKey] || STICKER_PATHS.welcome).replace(/^\//, '');
     const absPath = path.resolve(process.cwd(), rel);
     if (!absPath.startsWith(process.cwd() + path.sep) || !fs.existsSync(absPath)) {
@@ -614,27 +1044,21 @@ export class TelegramBotService {
       const fileBuffer = fs.readFileSync(absPath);
       const form = new FormData();
       form.append('chat_id', chatId);
-      form.append('sticker', new Blob([fileBuffer], { type: 'image/jpeg' }), `${stickerKey}.jpg`);
-      const res = await fetch(`https://api.telegram.org/bot${this.token}/sendSticker`, {
-        method: 'POST',
-        body: form,
-        signal: AbortSignal.timeout(12000),
-      });
-      const json = (await res.json().catch(() => null)) as { ok?: boolean } | null;
-      if (json?.ok) return;
-    } catch {
-      // Fallback to photo
-    }
-    try {
-      const fileBuffer = fs.readFileSync(absPath);
-      const form = new FormData();
-      form.append('chat_id', chatId);
       form.append('photo', new Blob([fileBuffer], { type: 'image/jpeg' }), `${stickerKey}.jpg`);
-      await fetch(`https://api.telegram.org/bot${this.token}/sendPhoto`, {
+      const res = await fetch(`https://api.telegram.org/bot${this.token}/sendPhoto`, {
         method: 'POST',
         body: form,
-        signal: AbortSignal.timeout(12000),
+        signal: AbortSignal.timeout(10000),
       });
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        result?: { photo?: Array<{ file_id?: string }> };
+      } | null;
+      const uploadedId = json?.result?.photo?.slice(-1)[0]?.file_id;
+      if (json?.ok && uploadedId) {
+        this.cachedPhotoFileIds.set(stickerKey, uploadedId);
+        this.saveStickerFileIdsToDisk();
+      }
     } catch {
       // Ignore non-fatal media fallback failure
     }
@@ -642,7 +1066,6 @@ export class TelegramBotService {
 
   public buildStartMenu(studentName = 'Talaba'): BotPostPayload {
     const appUrl = getAppUrl();
-    const isPrivateDev = appUrl.includes('ais-dev-');
     return {
       id: `post_${Date.now()}`,
       command: '/start',
@@ -650,13 +1073,8 @@ export class TelegramBotService {
       text: [
         `Assalomu alaykum, ${sanitizeText(studentName, 60)}!`,
         '',
-        'Qadam Pro ekotizimiga xush kelibsiz. Quyidagi rangli oynali menyudan dars jadvali, uyga vazifa, Yordamchi Boyqush, 15 ta premium stiker, xavfsizlik nazorati hamda bot ichida profil ulashni (telefon + kod + 2FA) boshqaring.',
-        isPrivateDev
-          ? '\nEslatma: Tashqi Telegram oynasida Google kirish chiqmasligi uchun ilovani Share / Deploy qilib ommaviy havolani Profil & Bio bo‘limiga saqlang.'
-          : '',
-      ]
-        .filter(Boolean)
-        .join('\n'),
+        'open — tezkor talaba ekotizimiga xush kelibsiz! Quyidagi rangli tugmalar orqali dars jadvali, uyga vazifa, Viktorina, Aql Charxi o‘yini, Fleshkartalar, Yordamchi Boyqush, 15 ta stiker va 24/7 xavfsizlik himoyasini boshqaring.',
+      ].join('\n'),
       sticker: 'welcome',
       stickerPath: STICKER_PATHS.welcome,
       buttons: [
@@ -665,23 +1083,27 @@ export class TelegramBotService {
           { text: '📚 Uyga vazifalar', callbackData: 'menu_homeworks', color: 'emerald' },
         ],
         [
-          { text: '📝 Imtihon kunlari', callbackData: 'menu_exams', color: 'amber' },
-          { text: '📊 Baholarim', callbackData: 'menu_grades', color: 'violet' },
+          { text: '🧠 Viktorina (+XP)', callbackData: 'menu_quiz', color: 'violet' },
+          { text: '🎮 Aql charxi o‘yini', callbackData: 'menu_game', color: 'amber' },
         ],
         [
-          { text: '🦉 Yordamchi Boyqush', callbackData: 'menu_owl', color: 'cyan' },
-          { text: '✨ 15 ta Premium Stiker', callbackData: 'menu_stickers', color: 'violet' },
+          { text: '🃏 Fleshkartalar', callbackData: 'menu_flashcard', color: 'cyan' },
+          { text: '🦉 Yordamchi Boyqush', callbackData: 'menu_owl', color: 'azure' },
         ],
         [
+          { text: '📝 Imtihonlar & GPA', callbackData: 'menu_exams', color: 'amber' },
           { text: '🏆 Peshqadamlar', callbackData: 'menu_leaderboard', color: 'cyan' },
+        ],
+        [
+          { text: '✨ 15 ta Stiker', callbackData: 'menu_stickers', color: 'violet' },
           { text: '🛡️ Xavfsizlik / QR / Link', callbackData: 'menu_security', color: 'rose' },
         ],
         [
-          { text: '🔗 Profilni ulash (Botda)', callbackData: 'menu_profile_link', color: 'emerald' },
-          { text: '❓ Profil ulash nimaga kerak?', callbackData: 'menu_why_link', color: 'violet' },
+          { text: '🔗 Profilni ulash', callbackData: 'menu_profile_link', color: 'emerald' },
+          { text: '🔥 Kunlik motivatsiya', callbackData: 'menu_motivation', color: 'amber' },
         ],
         [
-          { text: '✨ Qadam Pro Bot Appni ochish', webAppUrl: `${appUrl}/?mode=miniapp`, color: 'azure' },
+          { text: 'open', webAppUrl: appUrl, color: 'azure' },
         ],
       ],
       sentLive: false,
@@ -699,8 +1121,6 @@ export class TelegramBotService {
       return false;
     }
 
-    await this.sendStickerPhoto(targetChat, post.sticker);
-
     const inlineKeyboard = post.buttons.map((row) =>
       row.map((btn) =>
         btn.webAppUrl
@@ -715,13 +1135,28 @@ export class TelegramBotService {
       ? { inline_keyboard: inlineKeyboard }
       : undefined;
 
+    // Ultra-fast non-blocking delivery: send cached sticker within 450ms budget or warm in parallel
+    const isCached = this.cachedPhotoFileIds.has(post.sticker);
+    if (isCached) {
+      await Promise.race([
+        this.sendStickerPhoto(targetChat, post.sticker),
+        new Promise<void>((r) => setTimeout(r, 450)),
+      ]);
+    } else {
+      void this.sendStickerPhoto(targetChat, post.sticker);
+    }
+
     try {
-      const res = await this.callTelegram('sendMessage', {
-        chat_id: targetChat,
-        text: `${post.title}\n\n${post.text}`,
-        disable_web_page_preview: true,
-        ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
-      });
+      const res = await this.callTelegram(
+        'sendMessage',
+        {
+          chat_id: targetChat,
+          text: `${post.title}\n\n${post.text}`,
+          disable_web_page_preview: true,
+          ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+        },
+        8000
+      );
       return Boolean(res?.ok);
     } catch {
       return false;
@@ -730,14 +1165,14 @@ export class TelegramBotService {
 
   /**
    * Sends ONE single clean message (no sticker!) for incoming profile guard alerts.
-   * When media (photo, video, audio, voice, document) is attached, forwards the actual media
+   * When media (photo, video, videoNote, audio, voice, document) is attached, forwards the actual media
    * directly with the sender identity & safety verdict in the caption.
    */
   public async dispatchIncomingGuardAlert(
     chatId: string | undefined,
     post: BotPostPayload,
     media?: {
-      kind: 'photo' | 'video' | 'audio' | 'voice' | 'document';
+      kind: 'photo' | 'video' | 'videoNote' | 'audio' | 'voice' | 'document';
       buffer: Buffer;
       fileName: string;
       mimeType: string;
@@ -795,7 +1230,7 @@ export class TelegramBotService {
       let sent = false;
       if (media.kind === 'photo') {
         sent = await sendMediaEndpoint('sendPhoto', 'photo');
-      } else if (media.kind === 'video') {
+      } else if (media.kind === 'video' || media.kind === 'videoNote') {
         sent = await sendMediaEndpoint('sendVideo', 'video');
         if (!sent) sent = await sendMediaEndpoint('sendDocument', 'document');
       } else if (media.kind === 'voice') {
@@ -939,6 +1374,166 @@ export class TelegramBotService {
     return { post, telegramExtraMarkup };
   }
 
+  private buildQuizPost(questionIdx?: number): BotPostPayload {
+    const idx =
+      typeof questionIdx === 'number' && questionIdx >= 0 && questionIdx < QUIZ_BANK.length
+        ? questionIdx
+        : Math.floor(Math.random() * QUIZ_BANK.length);
+    const q = QUIZ_BANK[idx];
+    const letters = ['A', 'B', 'C', 'D'];
+    const colors: ButtonColorVariant[] = ['azure', 'emerald', 'violet', 'amber'];
+    return {
+      id: `quiz_${Date.now()}`,
+      command: '/viktorina',
+      title: `🧠 Tezkor Viktorina · ${q.topic}`,
+      text: [
+        q.question,
+        '',
+        ...q.options.map((opt, i) => `${letters[i]}) ${opt}`),
+        '',
+        'To‘g‘ri javob uchun +20 XP olasiz!',
+      ].join('\n'),
+      sticker: 'idea',
+      stickerPath: STICKER_PATHS.idea,
+      buttons: [
+        q.options.map((_, i) => ({
+          text: `${letters[i]} variant`,
+          callbackData: `quiz_ans:${idx}:${i}`,
+          color: colors[i],
+        })),
+        [{ text: '🔄 Boshqa savol', callbackData: 'menu_quiz', color: 'cyan' }],
+      ],
+      sentLive: false,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  private buildMathBlitzGamePost(): BotPostPayload {
+    const mode = Math.floor(Math.random() * 3);
+    let questionText = '';
+    let correct = 0;
+    if (mode === 0) {
+      const a = 12 + Math.floor(Math.random() * 25);
+      const b = 6 + Math.floor(Math.random() * 18);
+      const c = 4 + Math.floor(Math.random() * 12);
+      correct = a * b - c;
+      questionText = `${a} × ${b} − ${c} = ?`;
+    } else if (mode === 1) {
+      const start = 3 + Math.floor(Math.random() * 6);
+      const step = 4 + Math.floor(Math.random() * 5);
+      const seq = [start, start + step, start + step * 2, start + step * 3];
+      correct = start + step * 4;
+      questionText = `Ketma-ketlikni davom ettiring:\n${seq.join(', ')}, ?`;
+    } else {
+      const pct = [15, 20, 25, 30][Math.floor(Math.random() * 4)];
+      const base = [120, 160, 200, 240, 300][Math.floor(Math.random() * 5)];
+      correct = (base * pct) / 100;
+      questionText = `${base} sonining ${pct}% qismi nechaga teng?`;
+    }
+
+    const distractors = new Set<number>([correct]);
+    while (distractors.size < 4) {
+      const delta = (Math.floor(Math.random() * 11) - 5) || 3;
+      const cand = Math.max(1, correct + delta);
+      distractors.add(cand);
+    }
+    const choices = Array.from(distractors).sort(() => Math.random() - 0.5);
+    const colors: ButtonColorVariant[] = ['azure', 'emerald', 'violet', 'amber'];
+
+    return {
+      id: `game_${Date.now()}`,
+      command: '/oyin',
+      title: '🎮 Aql Charxi — Tezkor Hisob O‘yini',
+      text: [
+        questionText,
+        '',
+        'To‘g‘ri javobni 1 bosishda toping va ball yig‘ing!',
+      ].join('\n'),
+      sticker: 'trophy',
+      stickerPath: STICKER_PATHS.trophy,
+      buttons: [
+        choices.map((val, idx) => ({
+          text: String(val),
+          callbackData: `game_ans:${correct}:${val}`,
+          color: colors[idx % colors.length],
+        })),
+        [{ text: '🎲 Yangi misol', callbackData: 'menu_game', color: 'cyan' }],
+      ],
+      sentLive: false,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  private buildFlashcardPost(idxRaw?: number, revealed = false): BotPostPayload {
+    const idx =
+      typeof idxRaw === 'number' && idxRaw >= 0 && idxRaw < FLASHCARD_BANK.length
+        ? idxRaw
+        : Math.floor(Math.random() * FLASHCARD_BANK.length);
+    const card = FLASHCARD_BANK[idx];
+    return {
+      id: `flash_${Date.now()}`,
+      command: '/flashcard',
+      title: `🃏 Fleshkarta · ${card.subject}`,
+      text: [
+        `❓ Savol: ${card.question}`,
+        '',
+        revealed
+          ? `✅ Javob: ${card.answer}`
+          : '💡 Avval o‘zingiz o‘ylab ko‘ring, so‘ng «Javobni ochish» tugmasini bosing!',
+      ].join('\n'),
+      sticker: 'notes',
+      stickerPath: STICKER_PATHS.notes,
+      buttons: [
+        [
+          ...(revealed
+            ? []
+            : [{ text: '👀 Javobni ochish', callbackData: `flash_reveal:${idx}`, color: 'emerald' as const }]),
+          { text: '➡️ Keyingi karta', callbackData: 'flash_next', color: 'azure' as const },
+        ],
+      ],
+      sentLive: false,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  private buildAdminPanelPost(userId: string): BotPostPayload {
+    const channelsText =
+      this.mandatoryChannels.length > 0
+        ? this.mandatoryChannels
+            .map((c, i) => `${i + 1}. ${c.title} (${c.username || c.id}) — ${c.inviteLink}`)
+            .join('\n')
+        : 'Hozircha majburiy kanal qo‘shilmagan.';
+
+    return {
+      id: `admin_${Date.now()}`,
+      command: '/admin',
+      title: '👑 Admin Panel — Majburiy Kanallar Boshqaruvi',
+      text: [
+        `Sizning ID: ${userId}`,
+        `Adminlar soni: ${this.adminIds.size} ta`,
+        `Majburiy kanallar (${this.mandatoryChannels.length} ta):`,
+        channelsText,
+        '',
+        'Botda tezkor buyruqlar:',
+        '• /kanal_qosh @kanal_nomi — majburiy kanal qo‘shish',
+        '• /kanal_ochir @kanal_nomi — kanalni o‘chirish',
+        '• /kanallar — kanallar ro‘yxatini ko‘rish',
+        '',
+        'Eslatma: Obunani tekshirish ishlashi uchun botni o‘sha kanalga admin qilib qo‘ying.',
+      ].join('\n'),
+      sticker: 'key',
+      stickerPath: STICKER_PATHS.key,
+      buttons: [
+        [
+          { text: '📋 Kanallar ro‘yxati', callbackData: 'admin_list_channels', color: 'cyan' },
+          { text: 'open', webAppUrl: getAppUrl(), color: 'azure' },
+        ],
+      ],
+      sentLive: false,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
   public async processBotConversationTurn(params: {
     chatId: string;
     text?: string;
@@ -956,6 +1551,7 @@ export class TelegramBotService {
     const chatId = params.chatId;
     const rawText = typeof params.text === 'string' ? params.text.trim() : '';
     const fullName = sanitizeText(params.fullName || 'Talaba', 80) || 'Talaba';
+    const senderId = params.telegramId || chatId;
     const sendLive = Boolean(params.dispatchLive);
 
     const respond = async (
@@ -997,7 +1593,6 @@ export class TelegramBotService {
       );
     }
 
-    // Standard slash commands override linking wait unless in await_2fa with a password
     const knownSlash = [
       '/start',
       '/jadval',
@@ -1019,6 +1614,16 @@ export class TelegramBotService {
       '/kalkulyator',
       '/gpa',
       '/nazorat_holati',
+      '/viktorina',
+      '/oyin',
+      '/flashcard',
+      '/kunlik_reja',
+      '/motivatsiya',
+      '/id',
+      '/admin',
+      '/kanal_qosh',
+      '/kanal_ochir',
+      '/kanallar',
       '/yordam',
     ];
     const isKnownSlash = knownSlash.some((cmd) => rawText.startsWith(cmd));
@@ -1157,7 +1762,7 @@ export class TelegramBotService {
                 `Foydalanuvchi: ${result.session.displayName} (${result.session.username})`,
                 `Telefon: ${result.session.phone || activeState.phone || ''}`,
                 '',
-                'Endi sizga kimdandir xabar, rasm, video, fayl, havola yoki QR kod kelsa, o‘zingiz tekshirmasdan turib bot avtomatik xavfsizlik nazoratini ishga tushiradi!',
+                'Endi sizga kimdandir xabar, rasm, video, audio/ovozli xabar, fayl, havola yoki QR kod kelsa, o‘zingiz tekshirmasdan turib bot avtomatik xavfsizlik nazoratini ishga tushiradi!',
               ].join('\n'),
               sticker: 'gift',
               stickerPath: STICKER_PATHS.gift,
@@ -1166,7 +1771,7 @@ export class TelegramBotService {
                   { text: '🛡️ Xavfsizlik markazi', callbackData: 'menu_security', color: 'rose' },
                   { text: '🦉 Yordamchi Boyqush', callbackData: 'menu_owl', color: 'cyan' },
                 ],
-                [{ text: '✨ Qadam Pro Bot Appni ochish', webAppUrl: `${getAppUrl()}/?mode=miniapp`, color: 'azure' }],
+                [{ text: 'open', webAppUrl: getAppUrl(), color: 'azure' }],
               ],
               sentLive: false,
               timestamp: new Date().toISOString(),
@@ -1218,7 +1823,7 @@ export class TelegramBotService {
                 `Foydalanuvchi: ${result.session.displayName} (${result.session.username})`,
                 `Telefon: ${result.session.phone || activeState.phone || ''}`,
                 '',
-                'Avtomatik kiruvchi xabarlar, QR kod, havola va fayllar himoyasi yoqildi!',
+                'Avtomatik kiruvchi xabarlar, audio, video, QR kod, havola va fayllar himoyasi yoqildi!',
               ].join('\n'),
               sticker: 'gift',
               stickerPath: STICKER_PATHS.gift,
@@ -1227,7 +1832,7 @@ export class TelegramBotService {
                   { text: '🛡️ Xavfsizlik markazi', callbackData: 'menu_security', color: 'rose' },
                   { text: '✨ 15 ta Stiker', callbackData: 'menu_stickers', color: 'violet' },
                 ],
-                [{ text: '✨ Qadam Pro Bot Appni ochish', webAppUrl: `${getAppUrl()}/?mode=miniapp`, color: 'azure' }],
+                [{ text: 'open', webAppUrl: getAppUrl(), color: 'azure' }],
               ],
               sentLive: false,
               timestamp: new Date().toISOString(),
@@ -1252,7 +1857,181 @@ export class TelegramBotService {
       }
     }
 
-    // Handle explicit slash commands
+    if (rawText.startsWith('/id')) {
+      return respond({
+        id: `id_${Date.now()}`,
+        command: '/id',
+        title: '🆔 Sizning Telegram ID Ma’lumotlaringiz',
+        text: [
+          `• Telegram ID: ${senderId}`,
+          `• Chat ID: ${chatId}`,
+          params.username ? `• Username: ${params.username}` : null,
+          `• Admin holati: ${this.isAdminUser(senderId) ? 'Ha (Admin) 👑' : 'Oddiy foydalanuvchi'}`,
+          '',
+          'Ushbu ID ni admin qo‘shish uchun saytdagi Bot Studioda yoki ADMIN_TELEGRAM_ID sozlamasida ishlatishingiz mumkin.',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+        sticker: 'key',
+        stickerPath: STICKER_PATHS.key,
+        buttons: this.isAdminUser(senderId)
+          ? [[{ text: '👑 Admin panel', callbackData: 'menu_admin', color: 'violet' }]]
+          : [[{ text: 'open', webAppUrl: getAppUrl(), color: 'azure' }]],
+        sentLive: false,
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    if (rawText.startsWith('/admin') || rawText.startsWith('/kanallar')) {
+      if (sendLive && !this.isAdminUser(senderId)) {
+        return respond({
+          id: `admin_deny_${Date.now()}`,
+          command: '/admin',
+          title: '🔐 Faqat Admin Uchun',
+          text: `Sizning ID (${senderId}) adminlar ro‘yxatida emas. Saytdagi Bot Studiodan ushbu ID ni Admin sifatida qo‘shishingiz mumkin.`,
+          sticker: 'shield',
+          stickerPath: STICKER_PATHS.shield,
+          buttons: [[{ text: 'open', webAppUrl: getAppUrl(), color: 'azure' }]],
+          sentLive: false,
+          timestamp: new Date().toISOString(),
+        });
+      }
+      return respond(this.buildAdminPanelPost(senderId));
+    }
+
+    if (rawText.startsWith('/kanal_qosh')) {
+      if (sendLive && !this.isAdminUser(senderId)) {
+        return respond({
+          id: `ch_add_deny_${Date.now()}`,
+          command: '/kanal_qosh',
+          title: '🔐 Ruxsat Yo‘q',
+          text: `Kanal qo‘shish faqat Adminlar uchun (${senderId}).`,
+          sticker: 'shield',
+          stickerPath: STICKER_PATHS.shield,
+          buttons: [],
+          sentLive: false,
+          timestamp: new Date().toISOString(),
+        });
+      }
+      const arg = rawText.replace(/^\/kanal_qosh\s*/i, '').trim();
+      if (!arg) {
+        return respond({
+          id: `ch_add_help_${Date.now()}`,
+          command: '/kanal_qosh',
+          title: '📢 Majburiy Kanal Qo‘shish',
+          text: 'Foydalanish: /kanal_qosh @kanal_username\nyoki: /kanal_qosh -1001234567890 | Kanal nomi | https://t.me/+havola',
+          sticker: 'key',
+          stickerPath: STICKER_PATHS.key,
+          buttons: [],
+          sentLive: false,
+          timestamp: new Date().toISOString(),
+        });
+      }
+      const [channelRef, title, inviteLink] = arg.split('|').map((s) => s.trim());
+      const added = await this.addMandatoryChannel({ channelRef, title, inviteLink });
+      return respond({
+        id: `ch_added_${Date.now()}`,
+        command: '/kanal_qosh',
+        title: added.ok ? '✅ Majburiy Kanal Qo‘shildi' : '⚠️ Kanal qo‘shilmadi',
+        text: added.ok && added.channel
+          ? `${added.channel.title} (${added.channel.username || added.channel.id}) majburiy obuna ro‘yxatiga qo‘shildi!\nHavola: ${added.channel.inviteLink}\n\nJami kanallar: ${added.channels.length} ta.`
+          : added.error || 'Kanal ma’lumotini tekshiring.',
+        sticker: 'gift',
+        stickerPath: STICKER_PATHS.gift,
+        buttons: [[{ text: '👑 Admin panel', callbackData: 'menu_admin', color: 'violet' }]],
+        sentLive: false,
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    if (rawText.startsWith('/kanal_ochir')) {
+      if (sendLive && !this.isAdminUser(senderId)) {
+        return respond({
+          id: `ch_del_deny_${Date.now()}`,
+          command: '/kanal_ochir',
+          title: '🔐 Ruxsat Yo‘q',
+          text: 'Kanalni o‘chirish faqat Adminlar uchun.',
+          sticker: 'shield',
+          stickerPath: STICKER_PATHS.shield,
+          buttons: [],
+          sentLive: false,
+          timestamp: new Date().toISOString(),
+        });
+      }
+      const arg = rawText.replace(/^\/kanal_ochir\s*/i, '').trim();
+      const resDel = this.removeMandatoryChannel(arg);
+      return respond({
+        id: `ch_del_${Date.now()}`,
+        command: '/kanal_ochir',
+        title: resDel.removed ? '🗑️ Kanal o‘chirildi' : 'Kanal topilmadi',
+        text: resDel.removed
+          ? `${arg} majburiy obunadan olib tashlandi. Qolgan kanallar: ${resDel.channels.length} ta.`
+          : 'O‘chirish uchun mavjud kanal @username yoki ID sini yozing: /kanal_ochir @kanal',
+        sticker: 'shield',
+        stickerPath: STICKER_PATHS.shield,
+        buttons: [[{ text: '👑 Admin panel', callbackData: 'menu_admin', color: 'violet' }]],
+        sentLive: false,
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    if (rawText.startsWith('/viktorina')) {
+      return respond(this.buildQuizPost());
+    }
+
+    if (rawText.startsWith('/oyin')) {
+      return respond(this.buildMathBlitzGamePost());
+    }
+
+    if (rawText.startsWith('/flashcard')) {
+      return respond(this.buildFlashcardPost());
+    }
+
+    if (rawText.startsWith('/motivatsiya')) {
+      const quote = MOTIVATION_QUOTES[Math.floor(Math.random() * MOTIVATION_QUOTES.length)];
+      return respond({
+        id: `mot_${Date.now()}`,
+        command: '/motivatsiya',
+        title: '🔥 Kunlik Talaba Motivatsiyasi',
+        text: `${quote}\n\nBugungi fokus yoki viktorina bilan +20 XP qo‘lga kiriting!`,
+        sticker: 'streak',
+        stickerPath: STICKER_PATHS.streak,
+        buttons: [
+          [
+            { text: '🍅 25 daq Fokus', callbackData: 'start_focus_25', color: 'emerald' },
+            { text: '🧠 Viktorina', callbackData: 'menu_quiz', color: 'violet' },
+          ],
+        ],
+        sentLive: false,
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    if (rawText.startsWith('/kunlik_reja')) {
+      return respond({
+        id: `plan_${Date.now()}`,
+        command: '/kunlik_reja',
+        title: '🗓️ Bugungi Aqlli O‘quv Reja',
+        text: [
+          '1. 09:00 — Dars jadvalidagi asosiy fanlar va qaydlar',
+          '2. 14:30 — 25 daqiqa Pomodoro Fokus (chalg‘ituvchisiz)',
+          '3. 16:00 — Uyga vazifalarni yopish (+25 XP)',
+          '4. 19:30 — 3 ta Fleshkarta va 1 ta Viktorina savoli',
+        ].join('\n'),
+        sticker: 'schedule',
+        stickerPath: STICKER_PATHS.schedule,
+        buttons: [
+          [
+            { text: '🍅 Fokusni boshlash', callbackData: 'start_focus_25', color: 'emerald' },
+            { text: '🃏 Fleshkarta', callbackData: 'menu_flashcard', color: 'cyan' },
+          ],
+          [{ text: 'open', webAppUrl: getAppUrl(), color: 'azure' }],
+        ],
+        sentLive: false,
+        timestamp: new Date().toISOString(),
+      });
+    }
+
     if (rawText.startsWith('/profil')) {
       const started = this.startInBotProfileLinking(chatId);
       return respond(started.post, sendLive ? started.telegramExtraMarkup : undefined);
@@ -1279,9 +2058,7 @@ export class TelegramBotService {
           ].join('\n'),
           sticker: 'owl_genius',
           stickerPath: this.profile.descriptionPicPath,
-          buttons: [
-            [{ text: '✨ Qadam Pro Bot Appni ochish', webAppUrl: `${getAppUrl()}/?mode=miniapp`, color: 'azure' }],
-          ],
+          buttons: [[{ text: 'open', webAppUrl: getAppUrl(), color: 'azure' }]],
           sentLive: bannerSent,
           timestamp: new Date().toISOString(),
         },
@@ -1301,9 +2078,7 @@ export class TelegramBotService {
             text: ans.reply,
             sticker: stKey,
             stickerPath: STICKER_PATHS[stKey],
-            buttons: [
-              [{ text: '✨ Qadam Pro Bot Appni ochish', webAppUrl: `${getAppUrl()}/?mode=miniapp`, color: 'azure' }],
-            ],
+            buttons: [[{ text: 'open', webAppUrl: getAppUrl(), color: 'azure' }]],
             sentLive: false,
             timestamp: new Date().toISOString(),
           });
@@ -1317,13 +2092,11 @@ export class TelegramBotService {
         title: '🦉 Yordamchi Boyqush — AI Talaba Maslahatchisi',
         text: [
           'Salom! Men Qadamning Yordamchi Boyqushiman.',
-          'Menga "/boyqush Imtihonga qanday tayyorlanay?" ko‘rinishida yozishingiz yoki Pro Appdagi Boyqush bo‘limidan foydalanishingiz mumkin!',
+          'Menga "/boyqush Imtihonga qanday tayyorlanay?" ko‘rinishida yozishingiz yoki open ilovasidagi Boyqush bo‘limidan foydalanishingiz mumkin!',
         ].join('\n'),
         sticker: 'owl_genius',
         stickerPath: STICKER_PATHS.owl_genius,
-        buttons: [
-          [{ text: '✨ Boyqushni Pro Appda ochish', webAppUrl: `${getAppUrl()}/?mode=miniapp`, color: 'azure' }],
-        ],
+        buttons: [[{ text: 'open', webAppUrl: getAppUrl(), color: 'azure' }]],
         sentLive: false,
         timestamp: new Date().toISOString(),
       });
@@ -1402,7 +2175,7 @@ export class TelegramBotService {
         buttons: [
           [
             { text: '🍅 50 daq Chuqur fokus', callbackData: 'start_focus_50', color: 'violet' },
-            { text: '✨ Pro Appni ochish', webAppUrl: `${getAppUrl()}/?mode=miniapp`, color: 'azure' },
+            { text: 'open', webAppUrl: getAppUrl(), color: 'azure' },
           ],
         ],
         sentLive: false,
@@ -1485,7 +2258,7 @@ export class TelegramBotService {
         ].join('\n'),
         sticker: 'diploma',
         stickerPath: STICKER_PATHS.diploma,
-        buttons: [[{ text: '✨ Pro App GPA Reja', webAppUrl: `${getAppUrl()}/?mode=miniapp`, color: 'azure' }]],
+        buttons: [[{ text: 'open', webAppUrl: getAppUrl(), color: 'azure' }]],
         sentLive: false,
         timestamp: new Date().toISOString(),
       });
@@ -1560,7 +2333,7 @@ export class TelegramBotService {
             `• Jami ulangan profillar: ${summary.totalActiveProfiles} ta`,
             `• Tekshirilgan kiruvchi xabarlar: ${summary.monitoredCount} ta`,
             '',
-            'Internet yoki saytni yopsangiz ham server 24/7 rejimda profilga kelgan xabar, link, QR va fayllarni bir marta va aniq tahlil qilib yuboradi.',
+            'Internet yoki saytni yopsangiz ham server 24/7 rejimda profilga kelgan xabar, audio, video, link, QR va fayllarni bir marta va aniq tahlil qilib yuboradi.',
           ].join('\n')
         : 'Serverda 24/7 profil nazorati tayyor. Ulash uchun /profil buyrug‘ini bosing.';
 
@@ -1592,29 +2365,33 @@ export class TelegramBotService {
         command: '/yordam',
         title: '🚀 Qadam Bot — Barcha Foydali Imkoniyatlar',
         text: [
-          '• /start — Asosiy oynali menyu va Pro Mini App',
+          '• /start — Asosiy menyu va open ilovasi',
           '• /profil — Telegram profilingizni bot ichida ulash (24/7 offline himoya)',
           '• /nazorat_holati — Offline profil himoyasini ko‘rish / pauza qilish',
+          '• /viktorina — Fanlardan interaktiv viktorina (+20 XP)',
+          '• /oyin — Aql charxi tezkor hisob o‘yini',
+          '• /flashcard — Qisqa savol-javob fleshkartalar',
+          '• /kunlik_reja — Bugungi tartibli o‘quv reja',
+          '• /motivatsiya — Kunlik talaba motivatsiyasi',
           '• /boyqush <savol> — AI Yordamchi Boyqush maslahati',
           '• /eslatma <daqiqa> <matn> — Telegram eslatma taymeri',
           '• /fokus [25|50] — Pomodoro fokus taymeri',
-          '• /test <mavzu> — 5 ta test savoli yaratish',
-          '• /tarjima <matn> — Tezkor tarjima',
-          '• /qisqartir <matn> — Konspektni qisqartirish',
-          '• /kalkulyator <ifoda> — Matematik hisob-kitob',
-          '• /gpa <ballar> — GPA hisoblash',
-          '• /stikerlar — 15 ta Premium Liquid Glass stiker',
-          '• /banner — 16:9 Description Picture banneri',
-          '• /xavfsizlik — Link, QR kod yoki fayl tekshirish',
+          '• /test <mavzu> · /tarjima <matn> · /qisqartir <matn>',
+          '• /kalkulyator <ifoda> · /gpa <ballar>',
+          '• /stikerlar — 15 ta Premium stiker · /xavfsizlik — Link/QR/Fayl nazorati',
+          '• /id — Shaxsiy Telegram ID · /admin — Majburiy kanallar boshqaruvi',
         ].join('\n'),
         sticker: 'owl_genius',
         stickerPath: STICKER_PATHS.owl_genius,
         buttons: [
           [
-            { text: '🦉 Yordamchi Boyqush', callbackData: 'menu_owl', color: 'cyan' },
-            { text: '🛡️ Nazorat holati', callbackData: 'menu_guard_status', color: 'rose' },
+            { text: '🧠 Viktorina', callbackData: 'menu_quiz', color: 'violet' },
+            { text: '🎮 O‘yin', callbackData: 'menu_game', color: 'amber' },
           ],
-          [{ text: '✨ Qadam Pro Bot Appni ochish', webAppUrl: `${getAppUrl()}/?mode=miniapp`, color: 'azure' }],
+          [
+            { text: '🦉 Yordamchi Boyqush', callbackData: 'menu_owl', color: 'cyan' },
+            { text: 'open', webAppUrl: getAppUrl(), color: 'azure' },
+          ],
         ],
         sentLive: false,
         timestamp: new Date().toISOString(),
@@ -1645,7 +2422,6 @@ export class TelegramBotService {
       return respond(this.buildStartMenu(fullName));
     }
 
-    // Default helpful fallback if called from in-app studio chat
     return respond(this.buildStartMenu(fullName));
   }
 
@@ -1683,13 +2459,34 @@ export class TelegramBotService {
           });
           return;
         }
+        const subCheck = await this.checkUserMandatorySubscriptions(senderId);
+        if (!subCheck.allowed) {
+          const gate = this.buildSubscriptionGatePost(subCheck.missing);
+          await this.dispatchToTelegram(chatId, gate.post, gate.telegramExtraMarkup);
+          return;
+        }
         this.linkStates.delete(chatId);
         const menu = this.buildStartMenu(fullName);
         await this.dispatchToTelegram(chatId, menu);
         return;
       }
 
-      // Active in-bot profile linking flow OR interactive bot commands
+      const isAdminExemptCommand =
+        text.startsWith('/id') ||
+        text.startsWith('/admin') ||
+        text.startsWith('/kanal_qosh') ||
+        text.startsWith('/kanal_ochir') ||
+        text.startsWith('/kanallar');
+
+      if (!isAdminExemptCommand && this.mandatoryChannels.length > 0 && !this.isAdminUser(senderId)) {
+        const subCheck = await this.checkUserMandatorySubscriptions(senderId);
+        if (!subCheck.allowed) {
+          const gate = this.buildSubscriptionGatePost(subCheck.missing);
+          await this.dispatchToTelegram(chatId, gate.post, gate.telegramExtraMarkup);
+          return;
+        }
+      }
+
       const activeLinkState = this.linkStates.get(chatId);
       if (
         msg.contact?.phone_number ||
@@ -1707,6 +2504,16 @@ export class TelegramBotService {
         text.startsWith('/kalkulyator') ||
         text.startsWith('/gpa') ||
         text.startsWith('/nazorat_holati') ||
+        text.startsWith('/viktorina') ||
+        text.startsWith('/oyin') ||
+        text.startsWith('/flashcard') ||
+        text.startsWith('/kunlik_reja') ||
+        text.startsWith('/motivatsiya') ||
+        text.startsWith('/id') ||
+        text.startsWith('/admin') ||
+        text.startsWith('/kanal_qosh') ||
+        text.startsWith('/kanal_ochir') ||
+        text.startsWith('/kanallar') ||
         text.startsWith('/yordam') ||
         text.startsWith('/nimaga_ulash') ||
         activeLinkState
@@ -1731,7 +2538,7 @@ export class TelegramBotService {
           sticker: 'schedule',
           stickerPath: STICKER_PATHS.schedule,
           title: 'Bugungi Dars Jadvali',
-          text: 'Dars jadvalining to‘liq ko‘rinishi va rasm/fayl orqali import uchun Pro Mini Appni oching.',
+          text: 'Dars jadvalining to‘liq ko‘rinishi va rasm/fayl/PDF orqali aqlli import uchun open ilovasini oching.',
         });
         return;
       }
@@ -1742,7 +2549,7 @@ export class TelegramBotService {
           sticker: 'homework',
           stickerPath: STICKER_PATHS.homework,
           title: 'Uyga Vazifalar',
-          text: 'Yangi vazifalar va muddatlarni veb-ilova yoki Pro Mini App orqali kuzatib boring.',
+          text: 'Yangi vazifalar va muddatlarni open ilovasi orqali kuzatib boring.',
         });
         return;
       }
@@ -1753,7 +2560,7 @@ export class TelegramBotService {
           sticker: 'medal',
           stickerPath: STICKER_PATHS.medal,
           title: 'Yaqinlashayotgan Imtihonlar',
-          text: 'Imtihon sanalari va Yordamchi Boyqushning tayyorgarlik rejasini Pro Appda ko‘ring.',
+          text: 'Imtihon sanalari va Yordamchi Boyqushning tayyorgarlik rejasini open ilovasida ko‘ring.',
         });
         return;
       }
@@ -1764,7 +2571,7 @@ export class TelegramBotService {
           sticker: 'diploma',
           stickerPath: STICKER_PATHS.diploma,
           title: 'Baholar va GPA Statistikasi',
-          text: 'Semestr GPA hisobi va fanlar bo‘yicha ballaringiz Pro ilovada sinxronlangan.',
+          text: 'Semestr GPA hisobi va fanlar bo‘yicha ballaringiz open ilovasida sinxronlangan.',
         });
         return;
       }
@@ -1775,7 +2582,7 @@ export class TelegramBotService {
           sticker: 'trophy',
           stickerPath: STICKER_PATHS.trophy,
           title: 'Peshqadamlar Jadvali',
-          text: 'Vazifa va fokus sessiyalari bilan XP to‘plang va guruhingizda birinchi o‘ringa chiqing!',
+          text: 'Vazifa va viktorinalar bilan XP to‘plang va guruhingizda birinchi o‘ringa chiqing!',
         });
         return;
       }
@@ -1786,12 +2593,12 @@ export class TelegramBotService {
           sticker: 'shield',
           stickerPath: STICKER_PATHS.shield,
           title: 'Xavfsizlik va Tekshiruv Markazi',
-          text: 'Menga shubhali havola (link), rasm, video, fayl yoki QR kod yuboring — yuboruvchi shaxsi (ism, ID, username, telefon) va xavfsizlik darajasini darhol tahlil qilib beraman.',
+          text: 'Menga shubhali havola (link), rasm, video, audio/ovozli xabar, fayl yoki QR kod yuboring — yuboruvchi shaxsi (ism, ID, username, telefon) va xavfsizlik darajasini darhol tahlil qilib beraman.',
         });
         return;
       }
 
-      // Non-command incoming message / photo / video / document / forward -> Sender identity + security check
+      // Non-command incoming message / photo / video / video_note / audio / voice / document / forward -> Sender identity + security check
       const forwardFrom = msg.forward_from;
       const actorName = forwardFrom
         ? sanitizeText(
@@ -1806,8 +2613,14 @@ export class TelegramBotService {
 
       const mediaKind = msg.photo
         ? 'Rasm'
+        : msg.video_note
+        ? 'Yumaloq video'
         : msg.video
         ? 'Video'
+        : msg.voice
+        ? 'Ovozli xabar'
+        : msg.audio
+        ? 'Audio'
         : msg.document
         ? 'Fayl'
         : msg.contact
@@ -1826,17 +2639,88 @@ export class TelegramBotService {
 
       const primaryReport = docReport || linkReports[0] || null;
       const lines = [
-        `Yuboruvchi: ${actorName}`,
-        `Telegram ID: ${actorId}`,
-        actorUsername ? `Username: ${actorUsername}` : null,
-        senderPhone ? `Telefon: ${senderPhone}` : null,
-        `Kelgan kontent: ${mediaKind}${msg.document?.file_name ? ` (${sanitizeText(msg.document.file_name, 120)})` : ''}`,
+        `👤 Yuboruvchi: ${actorName}`,
+        `🆔 Telegram ID: ${actorId}`,
+        actorUsername ? `🔗 Username: ${actorUsername}` : null,
+        senderPhone ? `📱 Telefon: ${senderPhone}` : null,
+        `📦 Kelgan kontent: ${mediaKind}${msg.document?.file_name ? ` (${sanitizeText(msg.document.file_name, 120)})` : ''}`,
         primaryReport
-          ? `Xavfsizlik xulosasi: ${primaryReport.title} — ${primaryReport.summary}`
-          : 'Xavfsizlik xulosasi: Havfli havola yoki shubhali kengaytma aniqlanmadi.',
+          ? `🛡️ Xavfsizlik xulosasi: ${primaryReport.title} — ${primaryReport.summary}`
+          : '✅ Xavfsizlik xulosasi: Xavfli havola yoki shubhali kengaytma aniqlanmadi.',
       ].filter(Boolean);
 
-      await this.dispatchToTelegram(chatId, {
+      const guardButtons = [
+        [
+          { text: '🛡️ Xavfsizlik bo‘limi', callback_data: 'menu_security' },
+          { text: '🔗 Profilni ulash', callback_data: 'menu_profile_link' },
+        ],
+      ];
+      const captionText = `Kiruvchi ${mediaKind} Nazorati\n\n${lines.join('\n')}`.slice(0, 1000);
+
+      // Instant Telegram file_id echo/forwarding so audio, voice, video, video_note, photo & document show immediately without download lag!
+      let forwardedByFileId = false;
+      if (Array.isArray(msg.photo) && msg.photo.length > 0) {
+        const fid = msg.photo[msg.photo.length - 1]?.file_id;
+        if (fid) {
+          const r = await this.callTelegram('sendPhoto', {
+            chat_id: chatId,
+            photo: fid,
+            caption: captionText,
+            reply_markup: { inline_keyboard: guardButtons },
+          }, 8000).catch(() => null);
+          forwardedByFileId = Boolean(r?.ok);
+        }
+      } else if (msg.video?.file_id) {
+        const r = await this.callTelegram('sendVideo', {
+          chat_id: chatId,
+          video: msg.video.file_id,
+          caption: captionText,
+          supports_streaming: true,
+          reply_markup: { inline_keyboard: guardButtons },
+        }, 10000).catch(() => null);
+        forwardedByFileId = Boolean(r?.ok);
+      } else if (msg.video_note?.file_id) {
+        const r = await this.callTelegram('sendVideoNote', {
+          chat_id: chatId,
+          video_note: msg.video_note.file_id,
+        }, 10000).catch(() => null);
+        if (r?.ok) {
+          await this.callTelegram('sendMessage', {
+            chat_id: chatId,
+            text: captionText,
+            reply_markup: { inline_keyboard: guardButtons },
+          }, 6000).catch(() => null);
+          forwardedByFileId = true;
+        }
+      } else if (msg.voice?.file_id) {
+        const r = await this.callTelegram('sendVoice', {
+          chat_id: chatId,
+          voice: msg.voice.file_id,
+          caption: captionText,
+          reply_markup: { inline_keyboard: guardButtons },
+        }, 8000).catch(() => null);
+        forwardedByFileId = Boolean(r?.ok);
+      } else if (msg.audio?.file_id) {
+        const r = await this.callTelegram('sendAudio', {
+          chat_id: chatId,
+          audio: msg.audio.file_id,
+          caption: captionText,
+          reply_markup: { inline_keyboard: guardButtons },
+        }, 8000).catch(() => null);
+        forwardedByFileId = Boolean(r?.ok);
+      } else if (msg.document?.file_id) {
+        const r = await this.callTelegram('sendDocument', {
+          chat_id: chatId,
+          document: msg.document.file_id,
+          caption: captionText,
+          reply_markup: { inline_keyboard: guardButtons },
+        }, 8000).catch(() => null);
+        forwardedByFileId = Boolean(r?.ok);
+      }
+
+      if (forwardedByFileId) return;
+
+      await this.dispatchIncomingGuardAlert(chatId, {
         id: `guard_${Date.now()}`,
         command: '/security_guard',
         title: `Kiruvchi ${mediaKind} Nazorati`,
@@ -1855,11 +2739,38 @@ export class TelegramBotService {
       });
     } else if (update.callback_query?.id && update.callback_query?.message?.chat?.id) {
       const chatId = String(update.callback_query.message.chat.id);
+      const fromId = String(update.callback_query.from?.id || chatId);
+      const fullName = sanitizeText(
+        [update.callback_query.from?.first_name, update.callback_query.from?.last_name]
+          .filter(Boolean)
+          .join(' ') || 'Talaba',
+        80
+      );
       if (update.callback_query.from?.username) {
         this.registerChatIdentity(chatId, String(update.callback_query.from.username));
       }
       const data = String(update.callback_query.data || 'menu_main');
       await this.callTelegram('answerCallbackQuery', { callback_query_id: update.callback_query.id });
+
+      if (data === 'check_sub') {
+        const subCheck = await this.checkUserMandatorySubscriptions(fromId);
+        if (!subCheck.allowed) {
+          const gate = this.buildSubscriptionGatePost(subCheck.missing);
+          await this.dispatchToTelegram(chatId, gate.post, gate.telegramExtraMarkup);
+          return;
+        }
+        await this.dispatchToTelegram(chatId, this.buildStartMenu(fullName));
+        return;
+      }
+
+      if (this.mandatoryChannels.length > 0 && !this.isAdminUser(fromId) && data !== 'menu_admin') {
+        const subCheck = await this.checkUserMandatorySubscriptions(fromId);
+        if (!subCheck.allowed) {
+          const gate = this.buildSubscriptionGatePost(subCheck.missing);
+          await this.dispatchToTelegram(chatId, gate.post, gate.telegramExtraMarkup);
+          return;
+        }
+      }
 
       if (data === 'menu_profile_link') {
         const started = this.startInBotProfileLinking(chatId);
@@ -1934,17 +2845,110 @@ export class TelegramBotService {
         return;
       }
 
+      if (data === 'menu_quiz') {
+        await this.dispatchToTelegram(chatId, this.buildQuizPost());
+        return;
+      }
+
+      if (data.startsWith('quiz_ans:')) {
+        const [, qIdxRaw, pickedRaw] = data.split(':');
+        const qIdx = Number(qIdxRaw);
+        const picked = Number(pickedRaw);
+        const q = QUIZ_BANK[qIdx];
+        if (q) {
+          const isCorrect = picked === q.correctIndex;
+          const prev = this.quizScores.get(chatId) || { score: 0, streak: 0 };
+          const next = isCorrect
+            ? { score: prev.score + 20, streak: prev.streak + 1 }
+            : { score: prev.score, streak: 0 };
+          this.quizScores.set(chatId, next);
+          await this.dispatchToTelegram(chatId, {
+            id: `quiz_res_${Date.now()}`,
+            command: '/viktorina',
+            title: isCorrect ? '🎉 To‘g‘ri javob! (+20 XP)' : '💡 Bu safar noto‘g‘ri bo‘ldi',
+            text: [
+              isCorrect
+                ? `Barakalla! "${q.options[q.correctIndex]}" — to‘g‘ri variant!`
+                : `To‘g‘ri javob: "${q.options[q.correctIndex]}"`,
+              `Jami balingiz: ${next.score} XP · Seriya: ${next.streak} ta`,
+            ].join('\n'),
+            sticker: isCorrect ? 'trophy' : 'owl_genius',
+            stickerPath: isCorrect ? STICKER_PATHS.trophy : STICKER_PATHS.owl_genius,
+            buttons: [
+              [
+                { text: '➡️ Keyingi savol', callbackData: 'menu_quiz', color: 'violet' },
+                { text: '🎮 Aql charxi', callbackData: 'menu_game', color: 'amber' },
+              ],
+            ],
+            sentLive: true,
+            timestamp: new Date().toISOString(),
+          });
+        }
+        return;
+      }
+
+      if (data === 'menu_game') {
+        await this.dispatchToTelegram(chatId, this.buildMathBlitzGamePost());
+        return;
+      }
+
+      if (data.startsWith('game_ans:')) {
+        const [, correctRaw, pickedRaw] = data.split(':');
+        const isCorrect = correctRaw === pickedRaw;
+        const prev = this.quizScores.get(chatId) || { score: 0, streak: 0 };
+        const next = isCorrect
+          ? { score: prev.score + 15, streak: prev.streak + 1 }
+          : { score: prev.score, streak: 0 };
+        this.quizScores.set(chatId, next);
+        await this.dispatchToTelegram(chatId, {
+          id: `game_res_${Date.now()}`,
+          command: '/oyin',
+          title: isCorrect ? '⚡ Ajoyib! (+15 XP)' : '🔁 Yaqin keldingiz!',
+          text: [
+            isCorrect
+              ? `Aniq hisob: ${correctRaw}!`
+              : `To‘g‘ri natija: ${correctRaw} (siz ${pickedRaw} tanladingiz).`,
+            `Jami XP: ${next.score} · Seriya: ${next.streak}`,
+          ].join('\n'),
+          sticker: isCorrect ? 'streak' : 'idea',
+          stickerPath: isCorrect ? STICKER_PATHS.streak : STICKER_PATHS.idea,
+          buttons: [[{ text: '🎲 Yana o‘ynash', callbackData: 'menu_game', color: 'amber' }]],
+          sentLive: true,
+          timestamp: new Date().toISOString(),
+        });
+        return;
+      }
+
+      if (data === 'menu_flashcard' || data === 'flash_next') {
+        await this.dispatchToTelegram(chatId, this.buildFlashcardPost());
+        return;
+      }
+
+      if (data.startsWith('flash_reveal:')) {
+        const idx = Number(data.slice('flash_reveal:'.length));
+        await this.dispatchToTelegram(chatId, this.buildFlashcardPost(idx, true));
+        return;
+      }
+
+      if (data === 'menu_motivation') {
+        await this.processBotConversationTurn({ chatId, text: '/motivatsiya', fullName, dispatchLive: true });
+        return;
+      }
+
+      if (data === 'menu_admin' || data === 'admin_list_channels') {
+        await this.dispatchToTelegram(chatId, this.buildAdminPanelPost(fromId));
+        return;
+      }
+
       if (data === 'menu_owl') {
         await this.dispatchToTelegram(chatId, {
           id: `cb_owl_${Date.now()}`,
           command: '/boyqush',
           title: '🦉 Yordamchi Boyqush',
-          text: 'Menga savolingizni "/boyqush Dars rejasi tuzib ber" deb yozing yoki Qadam Pro Appni ochib Boyqush bilan suhbatlashing!',
+          text: 'Menga savolingizni "/boyqush Dars rejasi tuzib ber" deb yozing yoki open ilovasidagi Boyqush bo‘limini oching!',
           sticker: 'owl_genius',
           stickerPath: STICKER_PATHS.owl_genius,
-          buttons: [
-            [{ text: '✨ Pro Appda Boyqushni ochish', webAppUrl: `${getAppUrl()}/?mode=miniapp`, color: 'azure' }],
-          ],
+          buttons: [[{ text: 'open', webAppUrl: getAppUrl(), color: 'azure' }]],
           sentLive: true,
           timestamp: new Date().toISOString(),
         });
@@ -1962,7 +2966,6 @@ export class TelegramBotService {
       }
 
       if (data === 'menu_guard_status') {
-        const fromId = String(update.callback_query.from?.id || chatId);
         await this.processBotConversationTurn({
           chatId,
           text: '/nazorat_holati',
@@ -1973,7 +2976,6 @@ export class TelegramBotService {
       }
 
       if (data === 'guard_pause' || data === 'guard_resume') {
-        const fromId = String(update.callback_query.from?.id || chatId);
         const paused = data === 'guard_pause';
         const changed = this.guardControl?.setPaused(fromId, paused) || false;
         await this.dispatchIncomingGuardAlert(chatId, {
@@ -2010,7 +3012,7 @@ export class TelegramBotService {
       const map: Record<string, { title: string; text: string; sticker: BotStickerKey }> = {
         menu_schedule: {
           title: 'Dars Jadvali',
-          text: 'Haftalik dars jadvali, auditoriya va rasm/fayl orqali jadval qo‘shish Pro Mini Appda sinxronlangan.',
+          text: 'Haftalik dars jadvali, o‘qituvchi va rasm/fayl/PDF orqali aqlli jadval qo‘shish open ilovasida sinxronlangan.',
           sticker: 'schedule',
         },
         menu_homeworks: {
@@ -2025,7 +3027,7 @@ export class TelegramBotService {
         },
         menu_grades: {
           title: 'Baholar va GPA',
-          text: 'Oraliq va yakuniy nazorat ballaringizni Pro Mini Appda kuzating.',
+          text: 'Oraliq va yakuniy nazorat ballaringizni open ilovasida kuzating.',
           sticker: 'diploma',
         },
         menu_leaderboard: {
@@ -2034,8 +3036,8 @@ export class TelegramBotService {
           sticker: 'trophy',
         },
         menu_security: {
-          title: 'Xavfsizlik, Link va QR Tekshiruv',
-          text: 'Har qanday havola, QR kod rasmi, video yoki hujjatni yuboring — xavfli yoki xavfsiz ekanini hamda yuboruvchi ID/telefonini darhol aniqlab beramiz.',
+          title: 'Xavfsizlik, Link, Audio/Video va QR Tekshiruv',
+          text: 'Har qanday havola, QR kod rasmi, audio, ovozli xabar, video yoki hujjatni yuboring — xavfli yoki xavfsiz ekanini hamda yuboruvchi ID/telefonini darhol aniqlab beramiz.',
           sticker: 'shield',
         },
         menu_why_link: {
@@ -2053,9 +3055,7 @@ export class TelegramBotService {
         text: selected.text,
         sticker: selected.sticker,
         stickerPath: STICKER_PATHS[selected.sticker],
-        buttons: [
-          [{ text: '✨ Pro Mini Appda ochish', webAppUrl: `${appUrl}/?mode=miniapp`, color: 'azure' }],
-        ],
+        buttons: [[{ text: 'open', webAppUrl: appUrl, color: 'azure' }]],
         sentLive: true,
         timestamp: new Date().toISOString(),
       });
@@ -2083,7 +3083,7 @@ export class TelegramBotService {
       .then(() =>
         Promise.race([
           this.handleIncomingUpdate(update),
-          new Promise<void>((resolve) => setTimeout(resolve, 25000)),
+          new Promise<void>((resolve) => setTimeout(resolve, 18000)),
         ])
       )
       .catch(() => undefined)
@@ -2110,32 +3110,36 @@ export class TelegramBotService {
             'getUpdates',
             {
               offset: this.lastUpdateId + 1,
-              timeout: 18,
+              timeout: 15,
+              limit: 100,
               allowed_updates: ['message', 'callback_query'],
             },
-            25000
+            20000
           );
           this.lastPollTickAt = Date.now();
 
           if (res?.ok && Array.isArray(res.result)) {
+            let advanced = false;
             for (const update of res.result) {
-              if (typeof update.update_id === 'number') {
-                this.lastUpdateId = Math.max(this.lastUpdateId, update.update_id);
+              if (typeof update.update_id === 'number' && update.update_id > this.lastUpdateId) {
+                this.lastUpdateId = update.update_id;
+                advanced = true;
               }
-              // Non-blocking per-chat execution so slow commands never freeze the bot
               this.enqueueUpdate(update);
             }
+            if (advanced) this.savePollOffsetToDisk();
           } else if (res && res.ok === false) {
             if (res.error_code === 429 && res.parameters?.retry_after) {
               await new Promise((r) => setTimeout(r, (res.parameters!.retry_after! + 1) * 1000));
             } else if (res.error_code === 409) {
-              await new Promise((r) => setTimeout(r, 3000));
+              await this.callTelegram('deleteWebhook', { drop_pending_updates: false }, 5000).catch(() => null);
+              await new Promise((r) => setTimeout(r, 1200));
             } else {
-              await new Promise((r) => setTimeout(r, 1500));
+              await new Promise((r) => setTimeout(r, 800));
             }
           }
         } catch {
-          await new Promise((r) => setTimeout(r, 2000));
+          await new Promise((r) => setTimeout(r, 900));
         }
       }
     };
@@ -2146,11 +3150,11 @@ export class TelegramBotService {
       this.watchdogTimer = setInterval(() => {
         if (!this.token) return;
         const staleMs = Date.now() - this.lastPollTickAt;
-        if (!this.pollingActive || staleMs > 40000) {
+        if (!this.pollingActive || staleMs > 24000) {
           this.pollingActive = false;
           this.startPolling();
         }
-      }, 20000);
+      }, 8000);
       this.watchdogTimer.unref?.();
     }
   }
