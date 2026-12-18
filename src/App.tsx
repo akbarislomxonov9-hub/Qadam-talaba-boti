@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { startTransition, useCallback, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { AnimatePresence, motion } from 'motion/react';
 import {
@@ -400,26 +400,32 @@ export default function App() {
           );
         }
         if (payload?.post) {
-          setBotMessages((prev) => [
-            ...prev,
-            {
-              id: payload.post.id,
-              sender: 'bot',
-              command: payload.post.command || '/auto_guard',
-              title: payload.post.title,
-              text: payload.post.text,
-              stickerPath: payload.post.stickerPath ? payload.post.stickerPath : undefined,
-              mediaPreview: payload.mediaPreview || undefined,
-              buttons: payload.post.buttons,
-              securityReport: payload.report || undefined,
-              senderGuard: payload.senderGuard,
-              sentLive: payload.post.sentLive,
-              timestamp: new Date().toLocaleTimeString('uz-UZ', {
-                hour: '2-digit',
-                minute: '2-digit',
-              }),
-            },
-          ]);
+          startTransition(() => {
+            setBotMessages((prev) => {
+              if (prev.some((m) => m.id === payload.post.id)) return prev;
+              const next = [
+                ...prev,
+                {
+                  id: payload.post.id,
+                  sender: 'bot' as const,
+                  command: payload.post.command || '/auto_guard',
+                  title: payload.post.title,
+                  text: payload.post.text,
+                  stickerPath: payload.post.stickerPath ? payload.post.stickerPath : undefined,
+                  mediaPreview: payload.mediaPreview || undefined,
+                  buttons: payload.post.buttons,
+                  securityReport: payload.report || undefined,
+                  senderGuard: payload.senderGuard,
+                  sentLive: payload.post.sentLive,
+                  timestamp: new Date().toLocaleTimeString('uz-UZ', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  }),
+                },
+              ];
+              return next.length > 60 ? next.slice(-60) : next;
+            });
+          });
           showToast(`Yangi kelgan xabar botga tushdi: ${payload.senderGuard?.fullName || 'Telegram'}`);
         }
       } catch {
@@ -1358,12 +1364,19 @@ export default function App() {
                       sub: `${currentXp} XP ball`,
                       accent: true,
                     },
-                  ].map((kpi) => (
+                  ].map((kpi, idx) => (
                     <motion.div
                       key={kpi.label}
-                      whileHover={{ y: -3 }}
-                      transition={{ type: 'spring', stiffness: 380, damping: 24 }}
-                      className="liquid-glass rounded-3xl p-5 space-y-1 cursor-default"
+                      initial={{ opacity: 0, y: 16 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      whileHover={{ y: -4, scale: 1.015 }}
+                      transition={{
+                        delay: idx * 0.06,
+                        type: 'spring',
+                        stiffness: 340,
+                        damping: 26,
+                      }}
+                      className="pro-kpi-card liquid-glass rounded-3xl p-5 space-y-1 cursor-default"
                     >
                       <p className="text-xs text-slate-500 dark:text-slate-400">{kpi.label}</p>
                       <p className="text-2xl sm:text-3xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">

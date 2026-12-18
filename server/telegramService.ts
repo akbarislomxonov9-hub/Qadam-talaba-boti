@@ -494,15 +494,8 @@ export class TelegramBotService {
     const now = Date.now();
     if (!force && now - this.lastOffsetSavedAt < 5000) return;
     this.lastOffsetSavedAt = now;
-    try {
-      fs.writeFileSync(
-        this.offsetStorePath,
-        JSON.stringify({ lastUpdateId: this.lastUpdateId }),
-        'utf8'
-      );
-    } catch {
-      // ignore
-    }
+    const payload = JSON.stringify({ lastUpdateId: this.lastUpdateId });
+    void fs.promises.writeFile(this.offsetStorePath, payload, 'utf8').catch(() => undefined);
   }
 
   public getBotUsername(): string | null {
@@ -1348,7 +1341,7 @@ export class TelegramBotService {
           const res = await fetch(`https://api.telegram.org/bot${this.token}/${endpoint}`, {
             method: 'POST',
             body: form,
-            signal: AbortSignal.timeout(30000),
+            signal: AbortSignal.timeout(12000),
           });
           const json = (await res.json().catch(() => null)) as { ok?: boolean } | null;
           return Boolean(json?.ok);
@@ -1362,14 +1355,11 @@ export class TelegramBotService {
         sent = await sendMediaEndpoint('sendPhoto', 'photo');
       } else if (media.kind === 'video' || media.kind === 'videoNote') {
         sent = await sendMediaEndpoint('sendVideo', 'video');
-        if (!sent) sent = await sendMediaEndpoint('sendDocument', 'document');
       } else if (media.kind === 'voice') {
         sent = await sendMediaEndpoint('sendVoice', 'voice');
         if (!sent) sent = await sendMediaEndpoint('sendAudio', 'audio');
-        if (!sent) sent = await sendMediaEndpoint('sendDocument', 'document');
       } else if (media.kind === 'audio') {
         sent = await sendMediaEndpoint('sendAudio', 'audio');
-        if (!sent) sent = await sendMediaEndpoint('sendDocument', 'document');
       } else {
         sent = await sendMediaEndpoint('sendDocument', 'document');
       }
@@ -4184,6 +4174,24 @@ export class TelegramBotService {
       }
     }
 
+    const msgText = typeof update?.message?.text === 'string' ? update.message.text.trim() : '';
+    const isInstantCommand =
+      Boolean(update?.callback_query) ||
+      msgText.startsWith('/start') ||
+      msgText.startsWith('/menu') ||
+      msgText.startsWith('/til') ||
+      msgText.startsWith('/language') ||
+      msgText.startsWith('/id');
+
+    // Fast-lane execution for /start, menu buttons, and language selection so they NEVER wait behind heavy jobs
+    if (isInstantCommand) {
+      void Promise.race([
+        this.handleIncomingUpdate(update),
+        new Promise<void>((resolve) => setTimeout(resolve, 9000)),
+      ]).catch(() => undefined);
+      return;
+    }
+
     const chatKey = String(
       update?.message?.chat?.id ||
         update?.callback_query?.message?.chat?.id ||
@@ -4194,7 +4202,7 @@ export class TelegramBotService {
       .then(() =>
         Promise.race([
           this.handleIncomingUpdate(update),
-          new Promise<void>((resolve) => setTimeout(resolve, 18000)),
+          new Promise<void>((resolve) => setTimeout(resolve, 11000)),
         ])
       )
       .catch(() => undefined)

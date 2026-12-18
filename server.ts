@@ -178,7 +178,7 @@ async function startServer() {
           mimeType: alert.media.mimeType,
           mediaUrl,
           dataUrl:
-            alert.media.sizeBytes <= 2_500_000 &&
+            alert.media.sizeBytes <= 200_000 &&
             (alert.media.kind === 'photo' ||
               alert.media.kind === 'audio' ||
               alert.media.kind === 'voice' ||
@@ -196,13 +196,21 @@ async function startServer() {
       mediaPreview,
       targetTelegramId: alert.targetTelegramId,
     });
-    for (const client of sseClients) {
+    for (const client of Array.from(sseClients)) {
       if (
         !alert.targetTelegramId ||
         !client.telegramId ||
         client.telegramId === alert.targetTelegramId
       ) {
-        client.res.write(`data: ${payload}\n\n`);
+        try {
+          if (client.res.writableEnded || client.res.destroyed) {
+            sseClients.delete(client);
+            continue;
+          }
+          client.res.write(`data: ${payload}\n\n`);
+        } catch {
+          sseClients.delete(client);
+        }
       }
     }
   });

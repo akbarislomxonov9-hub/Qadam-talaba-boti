@@ -299,10 +299,52 @@
   );
 }
 
+@keyframes cardSheenSweep {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.pro-kpi-card {
+  position: relative;
+  overflow: hidden;
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms ease;
+}
+
+.pro-kpi-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    120deg,
+    transparent 30%,
+    rgba(255, 255, 255, 0.28) 50%,
+    transparent 70%
+  );
+  transform: translateX(-115%);
+  transition: transform 650ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.pro-kpi-card:hover::before {
+  transform: translateX(115%);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .liquid-transition,
   .pro-btn,
-  .pro-btn::after {
+  .pro-btn::after,
+  .pro-kpi-card,
+  .pro-kpi-card::before {
     transition: none;
   }
   .animate-float-slow,

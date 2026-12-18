@@ -156,26 +156,52 @@ export function normalizePhoneNumber(raw: unknown): string {
   return PHONE_E164_REGEX.test(withPlus) ? withPlus : '';
 }
 
+const MAX_QR_DECODE_BYTES = 2_200_000;
+const MAX_QR_PIXELS = 1800 * 1800;
+
+function computeFastHash(buf: Buffer): string {
+  const hash = crypto.createHash('sha256');
+  if (buf.length <= 3_000_000) {
+    hash.update(buf);
+  } else {
+    // Sample head, middle, tail + exact length so 20MB videos never block the Node event loop
+    hash.update(String(buf.length));
+    hash.update(buf.subarray(0, 262_144));
+    const mid = Math.floor(buf.length / 2);
+    hash.update(buf.subarray(mid - 131_072, mid + 131_072));
+    hash.update(buf.subarray(buf.length - 262_144));
+  }
+  return hash.digest('hex');
+}
+
 function decodeQrFromImageBuffer(buf: Buffer): string | null {
-  if (!buf || buf.length < 16) return null;
+  if (!buf || buf.length < 16 || buf.length > MAX_QR_DECODE_BYTES) return null;
   try {
     const hex = buf.subarray(0, 8).toString('hex').toUpperCase();
     if (hex.startsWith('89504E47')) {
       const png = PNG.sync.read(buf);
-      if (png.width * png.height > 4000 * 4000) return null;
-      const qr = jsQR(new Uint8ClampedArray(png.data), png.width, png.height);
+      if (png.width * png.height > MAX_QR_PIXELS) return null;
+      const qr = jsQR(new Uint8ClampedArray(png.data), png.width, png.height, {
+        inversionAttempts: 'dontInvert',
+      });
       return qr?.data || null;
     }
     if (hex.startsWith('FFD8FF')) {
       const decoded = jpeg.decode(buf, { useTArray: true, formatAsRGBA: true });
-      if (decoded.width * decoded.height > 4000 * 4000) return null;
-      const qr = jsQR(new Uint8ClampedArray(decoded.data), decoded.width, decoded.height);
+      if (decoded.width * decoded.height > MAX_QR_PIXELS) return null;
+      const qr = jsQR(new Uint8ClampedArray(decoded.data), decoded.width, decoded.height, {
+        inversionAttempts: 'dontInvert',
+      });
       return qr?.data || null;
     }
   } catch {
     return null;
   }
   return null;
+}
+
+async function yieldToEventLoop(): Promise<void> {
+  await new Promise<void>((resolve) => setImmediate(resolve));
 }
 
 function cleanupStaleChallenges(): void {
@@ -216,10 +242,34 @@ export class UserbotManager {
   private onAlertCallback: (alert: AutoBotAlertEvent) => Promise<void> | void;
   private ignoredBotUsernames = new Set<string>(['qadamtalaba_bot', 'qadamtalababot', 'botfather']);
   private ignoredBotIds = new Set<string>(['777000', '42777']);
+  private sessionAlertQueues = new Map<string, Promise<void>>();
+  private sessionQueueDepth = new Map<string, number>();
 
   constructor(onAlert: (alert: AutoBotAlertEvent) => Promise<void> | void) {
     this.onAlertCallback = onAlert;
     this.startKeepAliveLoop();
+  }
+
+  private enqueueAlertDispatch(sessionKey: string, task: () => Promise<void>): void {
+    const depth = this.sessionQueueDepth.get(sessionKey) || 0;
+    if (depth >= 12) return; // Drop excess storm duplicates rather than exhausting memory/CPU
+    this.sessionQueueDepth.set(sessionKey, depth + 1);
+    const prev = this.sessionAlertQueues.get(sessionKey) || Promise.resolve();
+    const next = prev
+      .then(() => withTimeout(task(), 14000, 'Alert callback timeout'))
+      .catch(() => undefined)
+      .finally(() => {
+        const cur = (this.sessionQueueDepth.get(sessionKey) || 1) - 1;
+        if (cur <= 0) {
+          this.sessionQueueDepth.delete(sessionKey);
+        } else {
+          this.sessionQueueDepth.set(sessionKey, cur);
+        }
+        if (this.sessionAlertQueues.get(sessionKey) === next) {
+          this.sessionAlertQueues.delete(sessionKey);
+        }
+      });
+    this.sessionAlertQueues.set(sessionKey, next);
   }
 
   private startKeepAliveLoop(): void {
@@ -719,18 +769,18 @@ export class UserbotManager {
           !hasPhoto && !hasVideo && Boolean(msg.voice || msg.audio || docMime.startsWith('audio/'));
         const hasDoc = !hasPhoto && !hasVideo && !hasAudio && Boolean(msg.document);
 
-        // Resolve sender and download eligible media concurrently so alerts never lag behind
+        // Resolve sender and download eligible media concurrently with snappy anti-freeze timeouts
         const senderPromise: Promise<any> = (async (): Promise<any> => {
           try {
-            const sender = await withTimeout(msg.getSender(), 3500, 'getSender timeout');
+            const sender = await withTimeout(msg.getSender(), 2800, 'getSender timeout');
             if (sender) return sender;
-            return await withTimeout(msg.getChat(), 2500, 'getChat timeout');
+            return await withTimeout(msg.getChat(), 2000, 'getChat timeout');
           } catch {
             return null;
           }
         })();
 
-        const downloadTimeoutMs = hasVideo ? 24000 : hasAudio ? 20000 : 15000;
+        const downloadTimeoutMs = hasVideo ? 12000 : hasAudio ? 10000 : hasPhoto ? 7500 : 9500;
         const shouldDownloadMedia =
           hasPhoto || ((hasVideo || hasAudio || hasDoc) && docSize <= MAX_FORWARD_BYTES);
         const mediaDownloadPromise: Promise<Buffer | undefined> = shouldDownloadMedia
@@ -789,7 +839,9 @@ export class UserbotManager {
               sizeBytes: downloadedMediaBuf.length,
             };
             const headerHex = downloadedMediaBuf.subarray(0, 32).toString('hex').toUpperCase();
-            const sha256 = crypto.createHash('sha256').update(downloadedMediaBuf).digest('hex');
+            const sha256 = computeFastHash(downloadedMediaBuf);
+            // Yield once before optional QR decode so /start and SSE stay instant
+            await yieldToEventLoop();
             const qrPayload = decodeQrFromImageBuffer(downloadedMediaBuf);
             if (qrPayload) {
               contentType = 'qr';
@@ -816,7 +868,7 @@ export class UserbotManager {
           let sha256: string | undefined;
           if (Buffer.isBuffer(downloadedMediaBuf) && downloadedMediaBuf.length > 0) {
             headerHex = downloadedMediaBuf.subarray(0, 32).toString('hex').toUpperCase();
-            sha256 = crypto.createHash('sha256').update(downloadedMediaBuf).digest('hex');
+            sha256 = computeFastHash(downloadedMediaBuf);
             mediaAttachment = {
               kind: isRound ? 'videoNote' : 'video',
               buffer: downloadedMediaBuf,
@@ -844,7 +896,7 @@ export class UserbotManager {
           let sha256: string | undefined;
           if (Buffer.isBuffer(downloadedMediaBuf) && downloadedMediaBuf.length > 0) {
             headerHex = downloadedMediaBuf.subarray(0, 32).toString('hex').toUpperCase();
-            sha256 = crypto.createHash('sha256').update(downloadedMediaBuf).digest('hex');
+            sha256 = computeFastHash(downloadedMediaBuf);
             mediaAttachment = {
               kind: isVoice ? 'voice' : 'audio',
               buffer: downloadedMediaBuf,
@@ -869,7 +921,7 @@ export class UserbotManager {
           let sha256: string | undefined;
           if (Buffer.isBuffer(downloadedMediaBuf) && downloadedMediaBuf.length > 0) {
             headerHex = downloadedMediaBuf.subarray(0, 32).toString('hex').toUpperCase();
-            sha256 = crypto.createHash('sha256').update(downloadedMediaBuf).digest('hex');
+            sha256 = computeFastHash(downloadedMediaBuf);
             mediaAttachment = {
               kind: 'document',
               buffer: downloadedMediaBuf,
@@ -957,27 +1009,24 @@ export class UserbotManager {
           timestamp: new Date().toISOString(),
         };
 
-        await withTimeout(
-          Promise.resolve(
-            this.onAlertCallback({
-              post,
-              report,
-              media: mediaAttachment,
-              senderGuard: {
-                fullName,
-                telegramId,
-                username,
-                phone,
-                contentType,
-                previewText: textBody ? textBody.slice(0, 300) : undefined,
-                fileName,
-              },
-              targetTelegramId: session.telegramId,
-            })
-          ),
-          20000,
-          'Alert callback timeout'
-        );
+        // Dispatch non-blockingly through per-session queue so MTProto event loop NEVER stalls
+        this.enqueueAlertDispatch(session.telegramId || session.id, async () => {
+          await this.onAlertCallback({
+            post,
+            report,
+            media: mediaAttachment,
+            senderGuard: {
+              fullName,
+              telegramId,
+              username,
+              phone,
+              contentType,
+              previewText: textBody ? textBody.slice(0, 300) : undefined,
+              fileName,
+            },
+            targetTelegramId: session.telegramId,
+          });
+        });
       } catch {
         // Non-fatal incoming listener guard
       }

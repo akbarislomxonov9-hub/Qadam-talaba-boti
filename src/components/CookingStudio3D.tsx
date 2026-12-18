@@ -442,6 +442,50 @@ export function CookingStudio3D({
       speed: 0.75 + (i % 5) * 0.22,
     }));
 
+    // Instanced 3D Chopping Droplets / Fresh Juice Splash over Cutting Board
+    const dropCount = 20;
+    const dropGeo = new THREE.SphereGeometry(0.022, 8, 6);
+    const dropMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.2,
+      metalness: 0.05,
+    });
+    const dropMesh = new THREE.InstancedMesh(dropGeo, dropMat, dropCount);
+    dropMesh.frustumCulled = false;
+    dropMesh.visible = false;
+    scene.add(dropMesh);
+
+    const dropData = Array.from({ length: dropCount }, (_, i) => ({
+      pos: new THREE.Vector3(),
+      vel: new THREE.Vector3(),
+      angle: (i / dropCount) * Math.PI * 2,
+      speed: 0.55 + (i % 5) * 0.22,
+      lift: 0.75 + (i % 4) * 0.25,
+    }));
+    let dropBurstLife = 0;
+    let lastChopBurstEnergy = 0;
+
+    // Instanced 3D Sizzling Oil / Heat Sparks rising softly from high-heat Qozon
+    const sparkCount = 18;
+    const sparkGeo = new THREE.OctahedronGeometry(0.016, 0);
+    const sparkMat = new THREE.MeshBasicMaterial({
+      color: 0xfde047,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const sparkMesh = new THREE.InstancedMesh(sparkGeo, sparkMat, sparkCount);
+    sparkMesh.frustumCulled = false;
+    scene.add(sparkMesh);
+
+    const sparkData = Array.from({ length: sparkCount }, (_, i) => ({
+      phase: i / sparkCount,
+      angle: i * 2.3999,
+      radius: 0.14 + (i % 5) * 0.1,
+      speed: 0.85 + (i % 4) * 0.26,
+    }));
+
     // Track active 3D pot ingredients, board prep item, & plated dish
     let activeMealKey = stateRef.current.mealKey;
     const activeIngredientGroups = new Map<string, THREE.Group>();
@@ -854,6 +898,70 @@ export function CookingStudio3D({
         bubbleMesh.instanceMatrix.needsUpdate = true;
       }
 
+      // Dynamic 3D Chopping Juice Droplets triggered whenever knife hits board
+      if (chopEnergyRef.current > lastChopBurstEnergy + 0.3) {
+        dropBurstLife = 0.85;
+        dropMesh.visible = true;
+        const ingColorHex =
+          st.activeBoardIngId === 'tomato'
+            ? 0xef4444
+            : st.activeBoardIngId === 'carrot' || st.activeBoardIngId === 'carrot2'
+            ? 0xf97316
+            : st.activeBoardIngId === 'cucumber' ||
+              st.activeBoardIngId === 'herbs' ||
+              st.activeBoardIngId === 'greens'
+            ? 0x22c55e
+            : st.activeBoardIngId === 'meat' || st.activeBoardIngId === 'chicken'
+            ? 0xb45309
+            : 0xfde68a;
+        dropMat.color.setHex(ingColorHex);
+        dropData.forEach((p, idx) => {
+          p.pos.set(-2.05, 0.24, 0.56);
+          const a = p.angle + (idx % 3) * 0.35;
+          p.vel.set(Math.cos(a) * p.speed, p.lift, Math.sin(a) * p.speed);
+        });
+      }
+      lastChopBurstEnergy = chopEnergyRef.current;
+
+      if (dropBurstLife > 0) {
+        dropBurstLife -= delta;
+        const s = Math.max(0.001, Math.min(1, dropBurstLife / 0.35));
+        for (let i = 0; i < dropCount; i++) {
+          const p = dropData[i];
+          p.vel.y -= 4.8 * delta;
+          p.pos.addScaledVector(p.vel, delta);
+          if (p.pos.y < 0.08) p.pos.y = 0.08;
+          _vec3.copy(p.pos);
+          _quat.identity();
+          _scaleVec.setScalar(s);
+          _mat4.compose(_vec3, _quat, _scaleVec);
+          dropMesh.setMatrixAt(i, _mat4);
+        }
+        dropMesh.instanceMatrix.needsUpdate = true;
+        if (dropBurstLife <= 0) dropMesh.visible = false;
+      }
+
+      // Dynamic 3D Sizzling Oil/Heat Sparks over high-heat Qozon
+      const showSparks = isBoiling && smoothedHeat >= 1.6;
+      sparkMesh.visible = showSparks;
+      if (showSparks) {
+        sparkMat.opacity = Math.min(0.9, (smoothedHeat - 1.2) * 0.45);
+        for (let i = 0; i < sparkCount; i++) {
+          const sp = sparkData[i];
+          const life = (elapsed * sp.speed + sp.phase) % 1;
+          const sx = Math.cos(sp.angle + elapsed * 0.9) * (sp.radius + life * 0.14);
+          const sz = -0.1 + Math.sin(sp.angle + elapsed * 0.9) * (sp.radius + life * 0.14);
+          const sy = 0.78 + Math.sin(life * Math.PI) * (0.42 + smoothedHeat * 0.14);
+          const sc = Math.sin(life * Math.PI) * (0.55 + (smoothedHeat / 3) * 0.55);
+          _vec3.set(sx, sy, sz);
+          _quat.setFromEuler(new THREE.Euler(elapsed * 4 + i, elapsed * 3, 0));
+          _scaleVec.setScalar(Math.max(0.001, sc));
+          _mat4.compose(_vec3, _quat, _scaleVec);
+          sparkMesh.setMatrixAt(i, _mat4);
+        }
+        sparkMesh.instanceMatrix.needsUpdate = true;
+      }
+
       plateServeBlend = THREE.MathUtils.damp(plateServeBlend, st.servedDishName ? 1 : 0, 5, delta);
       vesselRig.plateGroup.position.x = THREE.MathUtils.lerp(1.75, 1.32, plateServeBlend);
       vesselRig.plateGroup.position.z = THREE.MathUtils.lerp(0.88, 0.72, plateServeBlend);
@@ -914,6 +1022,10 @@ export function CookingStudio3D({
       steamMat.dispose();
       bubbleGeo.dispose();
       bubbleMat.dispose();
+      dropGeo.dispose();
+      dropMat.dispose();
+      sparkGeo.dispose();
+      sparkMat.dispose();
       mats.dispose();
       envRT.dispose();
       renderer.dispose();
