@@ -6,6 +6,7 @@ import {
   Bot,
   Brain,
   Calendar,
+  ChefHat,
   Database,
   GraduationCap,
   HelpCircle,
@@ -16,6 +17,7 @@ import {
   ShieldCheck,
   Sparkles,
   Sun,
+  Trophy,
   Zap,
 } from 'lucide-react';
 import {
@@ -75,6 +77,9 @@ import { TelegramAuthModal } from './components/TelegramAuthModal';
 import { OwlAssistantPanel } from './components/OwlAssistantPanel';
 import { ProToolsSection } from './components/ProToolsSection';
 import { OnboardingTourModal } from './components/OnboardingTourModal';
+import { QuizArenaSection } from './components/QuizArenaSection';
+import { StudentFoodSection } from './components/StudentFoodSection';
+import { ExtraordinaryStudentTools } from './components/ExtraordinaryStudentTools';
 import {
   enqueueOfflineAction,
   flushOfflineOutbox,
@@ -105,8 +110,15 @@ export default function App() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalPurpose, setAuthModalPurpose] = useState<'login' | 'link'>('login');
   const [activeNavId, setActiveNavId] = useState<
-    'home' | 'schedule' | 'tasks' | 'grades' | 'pro' | 'bot'
+    'home' | 'schedule' | 'tasks' | 'quiz' | 'food' | 'grades' | 'pro' | 'bot'
   >('home');
+  const [tourDeepDefault, setTourDeepDefault] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('open_tour_offer_deep_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [tourOpen, setTourOpen] = useState<boolean>(() => {
     try {
       return !localStorage.getItem('qadam_onboarding_seen_v1');
@@ -115,8 +127,25 @@ export default function App() {
     }
   });
 
-  const closeOnboardingTour = () => {
+  const handleReachedEndStandardPrompt = useCallback(() => {
+    setTourDeepDefault(true);
+    try {
+      localStorage.setItem('open_tour_offer_deep_v1', '1');
+    } catch {
+      // ignore storage error
+    }
+  }, []);
+
+  const closeOnboardingTour = (modeCompleted?: 'standard' | 'deep') => {
     setTourOpen(false);
+    if (modeCompleted === 'deep') {
+      setTourDeepDefault(false);
+      try {
+        localStorage.removeItem('open_tour_offer_deep_v1');
+      } catch {
+        // ignore storage error
+      }
+    }
     try {
       localStorage.setItem('qadam_onboarding_seen_v1', '1');
     } catch {
@@ -127,10 +156,24 @@ export default function App() {
   const handleFocusTourTarget = useCallback(
     (targetId: string, surf?: 'web' | 'bot') => {
       setSurface(surf || 'web');
-      if (targetId === 'telegram-bot-bolimi') setActiveNavId('bot');
-      else if (targetId === 'pro-boyqush-bolimi') setActiveNavId('pro');
+      if (surf === 'bot' || targetId === 'bot-full-studio-view') setActiveNavId('bot');
+      else if (targetId === 'telegram-bot-bolimi') setActiveNavId('bot');
+      else if (
+        targetId === 'pro-boyqush-bolimi' ||
+        targetId === 'owl-assistant-panel' ||
+        targetId === 'pro-tools-panel'
+      )
+        setActiveNavId('pro');
+      else if (targetId === 'viktorina-bolimi') setActiveNavId('quiz');
+      else if (targetId === 'ovqat-bolimi') setActiveNavId('food');
+      else if (targetId === 'reyting') setActiveNavId('grades');
       else if (targetId === 'vazifalar-bolimi') setActiveNavId('tasks');
-      else if (targetId === 'jadval-bolimi') setActiveNavId('schedule');
+      else if (
+        targetId === 'jadval-bolimi' ||
+        targetId === 'jadval-import-panel' ||
+        targetId === 'jadval-kunlik-panel'
+      )
+        setActiveNavId('schedule');
       else setActiveNavId('home');
     },
     []
@@ -277,13 +320,6 @@ export default function App() {
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     setTimeout(() => setToast(null), 3200);
-  }, []);
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      (window as unknown as { __hideOpenSplash?: () => void }).__hideOpenSplash?.();
-    }, 520);
-    return () => clearTimeout(timer);
   }, []);
 
   useEffect(() => {
@@ -1012,7 +1048,7 @@ export default function App() {
   const pendingHomeworkCount = homeworks.filter((h) => h.status === 'pending').length;
 
   const handleProNavSelect = (
-    id: 'home' | 'schedule' | 'tasks' | 'grades' | 'pro' | 'bot'
+    id: 'home' | 'schedule' | 'tasks' | 'quiz' | 'food' | 'grades' | 'pro' | 'bot'
   ) => {
     setActiveNavId(id);
     if (id === 'bot') {
@@ -1027,6 +1063,8 @@ export default function App() {
     const anchorMap: Record<string, string> = {
       schedule: 'jadval-bolimi',
       tasks: 'vazifalar-bolimi',
+      quiz: 'viktorina-bolimi',
+      food: 'ovqat-bolimi',
       grades: 'reyting',
       pro: 'pro-boyqush-bolimi',
     };
@@ -1053,7 +1091,7 @@ export default function App() {
       </div>
 
       {/* Pro Sky Header + Smooth Sliding Pill Tab Bar */}
-      <header className="sticky top-0 z-30 pro-header-sky border-b border-white/70 dark:border-white/10">
+      <header id="header-nav-strip" className="sticky top-0 z-30 pro-header-sky border-b border-white/70 dark:border-white/10">
         <div className="max-w-7xl mx-auto px-4 sm:px-8 pt-3 pb-2.5 space-y-2.5">
           <div className="flex items-center justify-between gap-4">
             {/* Brand Wordmark + Square Pro Icon */}
@@ -1100,7 +1138,9 @@ export default function App() {
                 className="pro-btn inline-flex items-center gap-1.5 px-3 py-2 rounded-2xl text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-800/70 min-h-[40px] whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <HelpCircle className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                <span className="hidden sm:inline">Qo‘llanma</span>
+                <span className="hidden sm:inline">
+                  {tourDeepDefault ? 'Yana bosing · Chuqur' : 'Qo‘llanma'}
+                </span>
               </button>
               <button
                 type="button"
@@ -1132,6 +1172,8 @@ export default function App() {
                 ['home', 'Bosh sahifa', Home],
                 ['schedule', 'Dars jadvali', Calendar],
                 ['tasks', 'Vazifalar', BookOpen],
+                ['quiz', 'Viktorina', Trophy],
+                ['food', 'Talaba Ovqat', ChefHat],
                 ['grades', 'Baholar', GraduationCap],
                 ['pro', 'Boyqush & Pro', Sparkles],
                 ['bot', 'Telegram Bot', Bot],
@@ -1450,7 +1492,7 @@ export default function App() {
                 </p>
               </div>
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-8 items-start">
-                <div className="xl:col-span-5">
+                <div id="owl-assistant-panel" className="xl:col-span-5 scroll-mt-28">
                   <OwlAssistantPanel
                     studentName={studentName}
                     studentGroup={effectiveGroupName}
@@ -1462,7 +1504,7 @@ export default function App() {
                     grades={grades}
                   />
                 </div>
-                <div className="xl:col-span-7">
+                <div id="pro-tools-panel" className="xl:col-span-7 scroll-mt-28">
                   <ProToolsSection
                     notes={notes}
                     flashcards={flashcards}
@@ -1478,6 +1520,97 @@ export default function App() {
                 </div>
               </div>
             </section>
+
+            {/* Viktorina Arenasi (Kanal / Guruh / Creator / Circular Timer) */}
+            <QuizArenaSection
+              studentName={studentName}
+              telegramChatId={telegramChatId}
+              onChangeTelegramChatId={setTelegramChatId}
+              onEarnXp={(pts, msg) => {
+                setBonusXp((x) => x + pts);
+                showToast(`${msg} · +${pts} XP`);
+              }}
+              onDispatchMessageToBotChat={({ title, text }) => {
+                setBotMessages((prev) => [
+                  ...prev,
+                  {
+                    id: `qz_res_${Date.now()}`,
+                    sender: 'bot',
+                    command: '/viktorina',
+                    title,
+                    text,
+                    stickerPath: STICKER_TROPHY_IMAGE,
+                    sentLive: true,
+                    timestamp: new Date().toLocaleTimeString('uz-UZ', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    }),
+                  },
+                ]);
+                showToast('Viktorina natijalari Telegram guruh/kanalga yuborildi');
+              }}
+            />
+
+            {/* Talaba Ovqat & Jonli Oshxona Studiyasi */}
+            <StudentFoodSection
+              telegramChatId={telegramChatId}
+              onEarnXp={(pts, msg) => {
+                setBonusXp((x) => x + pts);
+                showToast(`${msg} · +${pts} XP`);
+              }}
+              onRecipeSentToBot={(title, text, sentLive) => {
+                setBotMessages((prev) => [
+                  ...prev,
+                  {
+                    id: `food_ui_${Date.now()}`,
+                    sender: 'bot',
+                    command: '/ovqat',
+                    title: `🍽️ ${title}`,
+                    text,
+                    stickerPath: STICKER_WELCOME_IMAGE,
+                    sentLive,
+                    timestamp: new Date().toLocaleTimeString('uz-UZ', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    }),
+                  },
+                ]);
+                showToast(
+                  sentLive
+                    ? 'Retsept Telegram botingizga yuborildi'
+                    : 'Retsept bot oynasiga joylandi'
+                );
+              }}
+            />
+
+            {/* G'ayritabiiy Talaba Studiyasi (Ruletka, REM Uyqu, Najot, Vaqt Kapsulasi) */}
+            <ExtraordinaryStudentTools
+              studentName={studentName}
+              telegramChatId={telegramChatId}
+              onEarnXp={(pts, msg) => {
+                setBonusXp((x) => x + pts);
+                showToast(`${msg} · +${pts} XP`);
+              }}
+              onToolNotification={(title, text) => {
+                setBotMessages((prev) => [
+                  ...prev,
+                  {
+                    id: `tool_ui_${Date.now()}`,
+                    sender: 'bot',
+                    command: '/pro',
+                    title,
+                    text,
+                    stickerPath: STICKER_WELCOME_IMAGE,
+                    sentLive: false,
+                    timestamp: new Date().toLocaleTimeString('uz-UZ', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    }),
+                  },
+                ]);
+                showToast(title);
+              }}
+            />
 
             {/* Embedded Telegram Bot Studio */}
             <section id="telegram-bot-bolimi" className="space-y-4 scroll-mt-28">
@@ -1531,11 +1664,13 @@ export default function App() {
         {/* TELEGRAM BOT FULL STUDIO VIEW */}
         {surface === 'bot' && (
           <motion.div
+            id="bot-full-studio-view"
             key="surface_bot"
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -10 }}
             transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+            className="scroll-mt-28"
           >
             <TelegramBotStudio
               studentName={studentName}
@@ -1591,11 +1726,13 @@ export default function App() {
         />
       )}
 
-      {/* First-open Interactive Onboarding Tour */}
+      {/* Interactive Onboarding Tour (9 Standard + 16 Deep Dive) */}
       <AnimatePresence>
         {tourOpen && (
           <OnboardingTourModal
             open={tourOpen}
+            initialDeepMode={tourDeepDefault}
+            onReachedEndStandardPrompt={handleReachedEndStandardPrompt}
             onFinish={closeOnboardingTour}
             onFocusStepTarget={handleFocusTourTarget}
             onJumpToSection={(target) => {

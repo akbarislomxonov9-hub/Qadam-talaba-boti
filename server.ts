@@ -6,6 +6,7 @@ import type { Response } from 'express';
 import {
   getAppUrl,
   isValidChatId,
+  isValidTargetChat,
   PREMIUM_STICKER_LIST,
   sanitizeText,
   STICKER_PATHS,
@@ -13,6 +14,16 @@ import {
   type BotPostPayload,
   type BotStickerKey,
 } from './server/telegramService.ts';
+import {
+  BOT_LANGUAGES,
+  getBotStrings,
+  isValidBotLang,
+} from './server/botI18n.ts';
+import {
+  getSortedQuizLeaderboard,
+  type QuizQuestionDef,
+  type QuizQuestionType,
+} from './server/quizService.ts';
 import { askOwlAssistant } from './server/owlAssistantService.ts';
 import {
   analyzeUrlSecurity,
@@ -226,6 +237,17 @@ async function startServer() {
         grades: [],
       },
     });
+  });
+
+  telegramBot.setQuizRoomListener((room) => {
+    const payload = JSON.stringify({
+      type: 'quiz_room',
+      room,
+      leaderboard: getSortedQuizLeaderboard(room),
+    });
+    for (const client of sseClients) {
+      client.res.write(`data: ${payload}\n\n`);
+    }
   });
 
   await telegramBot.initialize();
@@ -841,16 +863,33 @@ async function startServer() {
     }
   });
 
-  // Interactive Bot Conversation Turn (in-app Bot Studio supports /profil phone+code+2FA, /stikerlar, /boyqush)
+  // Interactive Bot Conversation Turn (in-app Bot Studio supports /profil, /til, /viktorina, /ovqat, /ruletka, /uyqu, /najot, /kapsula & callbacks)
   app.post('/api/bot/message', async (req, res) => {
     try {
       const chatId =
-        isValidChatId(req.body?.chatId)
+        isValidTargetChat(req.body?.chatId)
           ? String(req.body.chatId).trim()
           : sanitizeText(req.body?.sessionChatKey || 'studio_web_chat', 64) || 'studio_web_chat';
+      const callbackData =
+        typeof req.body?.callbackData === 'string' ? req.body.callbackData.trim() : '';
       const text = typeof req.body?.text === 'string' ? req.body.text : '';
       const fullName = sanitizeText(req.body?.studentName || 'Talaba', 60) || 'Talaba';
-      const dispatchLive = isValidChatId(req.body?.chatId);
+      const dispatchLive = isValidTargetChat(req.body?.chatId);
+      const requestedLang = typeof req.body?.lang === 'string' ? req.body.lang.trim() : '';
+      if (isValidBotLang(requestedLang)) {
+        telegramBot.setChatLanguage(chatId, requestedLang);
+      }
+
+      if (callbackData) {
+        const result = await telegramBot.processWebCallback({
+          chatId,
+          callbackData,
+          fullName,
+          dispatchLive,
+        });
+        res.json(result);
+        return;
+      }
 
       const result = await telegramBot.processBotConversationTurn({
         chatId,
@@ -952,17 +991,32 @@ async function startServer() {
     }
   });
 
-  // Trigger /start or interactive menu simulation + optional live Telegram send
+  // Trigger /start (first run prompts language choice across 10 languages unless lang selected)
   app.post('/api/bot/start', async (req, res) => {
     const studentName = sanitizeText(req.body?.studentName || 'Talaba', 60) || 'Talaba';
     const chatId = req.body?.chatId;
-    if (chatId !== undefined && chatId !== '' && !isValidChatId(chatId)) {
+    if (chatId !== undefined && chatId !== '' && !isValidTargetChat(chatId)) {
       res.status(400).json({ error: 'Noto‘g‘ri Telegram Chat ID formati' });
       return;
     }
 
-    const post = telegramBot.buildStartMenu(studentName);
-    const sentLive = await telegramBot.dispatchToTelegram(chatId, post);
+    const sessionKey =
+      isValidTargetChat(chatId)
+        ? String(chatId).trim()
+        : sanitizeText(req.body?.sessionChatKey || 'studio_web_chat', 64) || 'studio_web_chat';
+    const requestedLang = typeof req.body?.lang === 'string' ? req.body.lang.trim() : '';
+    if (isValidBotLang(requestedLang)) {
+      telegramBot.setChatLanguage(sessionKey, requestedLang);
+    }
+
+    const post = !telegramBot.hasSelectedLanguage(sessionKey)
+      ? telegramBot.buildLanguageSelectorPost()
+      : telegramBot.buildStartMenu(studentName, telegramBot.getChatLanguage(sessionKey));
+
+    const sentLive = await telegramBot.dispatchToTelegram(
+      isValidTargetChat(chatId) ? String(chatId).trim() : undefined,
+      post
+    );
     res.json({ post: { ...post, sentLive } });
   });
 
@@ -1059,6 +1113,224 @@ async function startServer() {
 
     const sentLive = await telegramBot.dispatchToTelegram(chatId, post);
     res.json({ post: { ...post, sentLive } });
+  });
+
+  // 10-Language Bot Support APIs
+  app.get('/api/bot/languages', (_req, res) => {
+    res.json({ languages: BOT_LANGUAGES });
+  });
+
+  app.post('/api/bot/language', async (req, res) => {
+    const langRaw = String(req.body?.lang || '').trim();
+    if (!isValidBotLang(langRaw)) {
+      res.status(400).json({ error: 'Noto‘g‘ri til kodi' });
+      return;
+    }
+    const chatId = req.body?.chatId;
+    const sessionKey =
+      isValidTargetChat(chatId)
+        ? String(chatId).trim()
+        : sanitizeText(req.body?.sessionChatKey || 'studio_web_chat', 64) || 'studio_web_chat';
+    const studentName = sanitizeText(req.body?.studentName || 'Talaba', 60) || 'Talaba';
+
+    telegramBot.setChatLanguage(sessionKey, langRaw);
+    const post = telegramBot.buildStartMenu(studentName, langRaw);
+    const sentLive = isValidTargetChat(chatId)
+      ? await telegramBot.dispatchToTelegram(String(chatId).trim(), post)
+      : false;
+    res.json({ ok: true, lang: langRaw, locale: getBotStrings(langRaw), post: { ...post, sentLive } });
+  });
+
+  // Group / Channel Live Quiz Rooms & Creator
+  app.post('/api/quiz/rooms', async (req, res) => {
+    try {
+      const title = sanitizeText(req.body?.title || 'open Viktorina Bellashuvi', 90) || 'open Viktorina Bellashuvi';
+      const hostName = sanitizeText(req.body?.hostName || 'Talaba', 60) || 'Talaba';
+      const targetChatIdRaw = typeof req.body?.targetChatId === 'string' ? req.body.targetChatId.trim() : 'web_solo';
+      if (targetChatIdRaw !== 'web_solo' && targetChatIdRaw !== '' && !isValidTargetChat(targetChatIdRaw)) {
+        res.status(400).json({ error: 'Guruh/Kanal manzili (@kanal yoki Chat ID) noto‘g‘ri formatda' });
+        return;
+      }
+
+      const qtRaw = String(req.body?.questionType || 'mixed') as QuizQuestionType;
+      const questionType: QuizQuestionType = ['abcd', 'truefalse', 'math', 'mixed'].includes(qtRaw)
+        ? qtRaw
+        : 'mixed';
+      const topic = sanitizeText(req.body?.topic || 'Aralash', 40) || 'Aralash';
+      const questionLimit = Math.max(1, Math.min(30, Number(req.body?.questionLimit || 5)));
+      const secondsPerQuestion = Math.max(8, Math.min(60, Number(req.body?.secondsPerQuestion || 15)));
+      const langRaw = String(req.body?.lang || 'uz').trim();
+      const lang = isValidBotLang(langRaw) ? langRaw : 'uz';
+
+      const customRaw = Array.isArray(req.body?.customQuestions) ? req.body.customQuestions : [];
+      const customQuestions: QuizQuestionDef[] = customRaw
+        .slice(0, 30)
+        .map((q: any, idx: number) => {
+          const opts = Array.isArray(q?.options)
+            ? q.options.map((o: unknown) => sanitizeText(o, 120)).filter(Boolean).slice(0, 4)
+            : [];
+          if (!q?.question || opts.length < 2) return null;
+          const correctIndex = Math.max(0, Math.min(opts.length - 1, Number(q.correctIndex || 0)));
+          return {
+            id: sanitizeText(q.id || `custom_${idx}`, 40) || `custom_${idx}`,
+            topic: sanitizeText(q.topic || 'Maxsus savol', 40) || 'Maxsus savol',
+            type: opts.length === 2 ? 'truefalse' : 'abcd',
+            question: sanitizeText(q.question, 260),
+            options: opts,
+            correctIndex,
+            explanation: sanitizeText(q.explanation || 'Muallif savoli.', 180),
+          } as QuizQuestionDef;
+        })
+        .filter((x: QuizQuestionDef | null): x is QuizQuestionDef => Boolean(x));
+
+      const result = await telegramBot.createAndStartQuizRoom({
+        title,
+        hostName,
+        targetChatId: targetChatIdRaw || 'web_solo',
+        questionType,
+        topic,
+        questionLimit,
+        secondsPerQuestion,
+        customQuestions,
+        lang,
+      });
+
+      res.json({
+        room: result.room,
+        dispatchedToTelegram: result.dispatchedToTelegram,
+        leaderboard: getSortedQuizLeaderboard(result.room),
+      });
+    } catch (error) {
+      res.status(400).json({
+        error: error instanceof Error ? error.message : 'Viktorina yaratishda xatolik',
+      });
+    }
+  });
+
+  app.get('/api/quiz/rooms/:roomId', (req, res) => {
+    const room = telegramBot.getQuizRoom(req.params.roomId);
+    if (!room) {
+      res.status(404).json({ error: 'Viktorina topilmadi' });
+      return;
+    }
+    res.json({ room, leaderboard: getSortedQuizLeaderboard(room) });
+  });
+
+  app.post('/api/quiz/rooms/:roomId/answer', (req, res) => {
+    const roomId = req.params.roomId;
+    const questionIndex = Number(req.body?.questionIndex ?? 0);
+    const optionIndex = Number(req.body?.optionIndex ?? 0);
+    const participantId = sanitizeText(req.body?.participantId || 'web_student', 64) || 'web_student';
+    const participantName = sanitizeText(req.body?.participantName || 'Talaba', 60) || 'Talaba';
+    const participantUsername = sanitizeText(req.body?.participantUsername || '', 64) || undefined;
+
+    const result = telegramBot.recordQuizAnswer({
+      roomId,
+      questionIndex,
+      optionIndex,
+      participantId,
+      participantName,
+      participantUsername,
+    });
+    if (!result.ok || !result.room) {
+      res.status(404).json({ error: 'Savol yoki viktorina topilmadi' });
+      return;
+    }
+    res.json({
+      ...result,
+      leaderboard: getSortedQuizLeaderboard(result.room),
+    });
+  });
+
+  app.post('/api/quiz/rooms/:roomId/next', async (req, res) => {
+    const langRaw = String(req.body?.lang || 'uz').trim();
+    const lang = isValidBotLang(langRaw) ? langRaw : 'uz';
+    const room = await telegramBot.advanceOrFinishQuizRoom(req.params.roomId, lang);
+    if (!room) {
+      res.status(404).json({ error: 'Viktorina topilmadi' });
+      return;
+    }
+    res.json({ room, leaderboard: getSortedQuizLeaderboard(room) });
+  });
+
+  app.post('/api/quiz/rooms/:roomId/finish', async (req, res) => {
+    const langRaw = String(req.body?.lang || 'uz').trim();
+    const lang = isValidBotLang(langRaw) ? langRaw : 'uz';
+    const room = await telegramBot.finishQuizRoomAndBroadcast(req.params.roomId, lang);
+    if (!room) {
+      res.status(404).json({ error: 'Viktorina topilmadi' });
+      return;
+    }
+    res.json({
+      room,
+      leaderboard: getSortedQuizLeaderboard(room),
+      postedSummaryToTelegram: Boolean(room.postedSummaryToTelegram),
+    });
+  });
+
+  // Student Food Recipe Dispatch to Telegram
+  app.post('/api/bot/send-food', async (req, res) => {
+    const title = sanitizeText(req.body?.title || 'Talaba Taomi', 120);
+    const text = sanitizeText(req.body?.text || '', 900);
+    const chatId = req.body?.chatId;
+    if (!title || !text) {
+      res.status(400).json({ error: 'Taom nomi va retsepti kiritilishi shart' });
+      return;
+    }
+    if (chatId !== undefined && chatId !== '' && !isValidTargetChat(chatId)) {
+      res.status(400).json({ error: 'Noto‘g‘ri Telegram Chat ID yoki @kanal manzili' });
+      return;
+    }
+    const post: BotPostPayload = {
+      id: `food_send_${Date.now()}`,
+      command: '/ovqat',
+      title: `🍽️ ${title}`,
+      text,
+      sticker: 'coffee',
+      stickerPath: STICKER_PATHS.coffee,
+      buttons: [[{ text: 'open · Talaba Ovqat Studiyasi', webAppUrl: getAppUrl(), color: 'azure' }]],
+      sentLive: false,
+      timestamp: new Date().toISOString(),
+    };
+    const sentLive = await telegramBot.dispatchToTelegram(
+      isValidTargetChat(chatId) ? String(chatId).trim() : undefined,
+      post
+    );
+    res.json({ ok: true, post: { ...post, sentLive } });
+  });
+
+  // Group Wheel Winner Dispatch to Telegram
+  app.post('/api/bot/send-wheel', async (req, res) => {
+    const names = Array.isArray(req.body?.names)
+      ? req.body.names.map((n: unknown) => sanitizeText(n, 40)).filter(Boolean).slice(0, 20)
+      : [];
+    const winner = sanitizeText(req.body?.winner || names[0] || 'Talaba', 60);
+    const chatId = req.body?.chatId;
+    if (chatId !== undefined && chatId !== '' && !isValidTargetChat(chatId)) {
+      res.status(400).json({ error: 'Noto‘g‘ri Telegram Chat ID yoki @kanal manzili' });
+      return;
+    }
+    const post: BotPostPayload = {
+      id: `wheel_send_${Date.now()}`,
+      command: '/ruletka',
+      title: `🎡 Adolatli Guruh Ruletkasi G‘olibi!`,
+      text: [
+        names.length > 0 ? `Ishtirokchilar (${names.length} nafar): ${names.join(', ')}` : '',
+        `🏆 Tasodifiy tanlangan g‘olib: ${winner}!`,
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      sticker: 'gift',
+      stickerPath: STICKER_PATHS.gift,
+      buttons: [[{ text: '🔄 Yana aylantirish', callbackData: 'menu_wheel', color: 'violet' }]],
+      sentLive: false,
+      timestamp: new Date().toISOString(),
+    };
+    const sentLive = await telegramBot.dispatchToTelegram(
+      isValidTargetChat(chatId) ? String(chatId).trim() : undefined,
+      post
+    );
+    res.json({ ok: true, post: { ...post, sentLive } });
   });
 
   // Telegram Webhook endpoint

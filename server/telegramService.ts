@@ -2,6 +2,21 @@ import fs from 'fs';
 import path from 'path';
 import { evaluateSafeMathExpression } from './owlAssistantService.ts';
 import { extractAndScanLinks, inspectFileSecurity, type TelegramSessionProfile } from './securityService.ts';
+import {
+  BOT_LANGUAGES,
+  getBotStrings,
+  isValidBotLang,
+  type BotLangCode,
+} from './botI18n.ts';
+import {
+  buildQuizQuestionSet,
+  formatQuizLeaderboardLines,
+  getSortedQuizLeaderboard,
+  REAL_QUIZ_BANK,
+  type QuizQuestionDef,
+  type QuizQuestionType,
+  type QuizRoomState,
+} from './quizService.ts';
 
 export type BotStickerKey =
   | 'welcome'
@@ -129,18 +144,17 @@ export const WHY_LINK_EXPLANATION_TEXT = [
 ].join('\n');
 
 export const DEFAULT_BOT_PROFILE: BotProfileConfig = {
-  name: 'Qadam — Talaba Yordamchisi',
+  name: 'open — Talaba Yordamchisi',
   username: '@QadamTalabaBot',
   shortDescription:
-    'Talabalar uchun dars jadvali, vazifa va imtihon eslatmalari, Yordamchi Boyqush AI, 15 ta premium stiker va xavfsizlik boti.',
+    'open — Talabalar uchun dars jadvali, vazifa, viktorina, talaba ovqat, Yordamchi Boyqush AI va 10 tilli 24/7 bot.',
   description: [
-    'Qadam boti talabalik hayotingizni tartibli boshqarishga yordam beradi:',
+    'open boti talabalik hayotingizni tartibli boshqarishga yordam beradi:',
     '',
-    '• Haftalik dars jadvali va auditoriya vaqtlari',
-    '• Uyga vazifalar va imtihon kunlari bo‘yicha Telegram eslatmalari',
-    '• Bot ichida telefon raqam, tasdiqlash kodi va 2FA orqali profil ulash',
-    '• 15 ta eksklyuziv Liquid Glass premium stikerlar',
-    '• Yordamchi Boyqush AI va Pro Talaba Mini App',
+    '• Haftalik dars jadvali va rasm/PDF import',
+    '• Kanal/Guruh viktorinasi (dumaloq taymer va reyting)',
+    '• Talaba Ovqat retseptlari va animatsiyali oshxona',
+    '• 10 ta til va 24/7 xavfsizlik nazorati',
     '',
     'Boshlash uchun /start tugmasini bosing.',
   ].join('\n'),
@@ -155,6 +169,16 @@ export function sanitizeText(input: unknown, maxLen: number): string {
 
 export function isValidChatId(chatId: unknown): chatId is string {
   return typeof chatId === 'string' && CHAT_ID_PATTERN.test(chatId.trim());
+}
+
+export function isValidTargetChat(chatId: unknown): chatId is string {
+  if (typeof chatId !== 'string') return false;
+  const clean = chatId.trim();
+  return (
+    CHAT_ID_PATTERN.test(clean) ||
+    /^@[a-zA-Z0-9_]{4,64}$/.test(clean) ||
+    /^https?:\/\/t\.me\/[a-zA-Z0-9_]{4,64}/i.test(clean)
+  );
 }
 
 const APP_CONFIG_STORE_PATH = path.resolve(process.cwd(), '.qadam-app-config.json');
@@ -360,6 +384,13 @@ export class TelegramBotService {
   private processedUpdateIds = new Set<number>();
   private cachedPhotoFileIds = new Map<BotStickerKey, string>();
   private quizScores = new Map<string, { score: number; streak: number }>();
+  private userLanguages = new Map<string, BotLangCode>();
+  private quizRooms = new Map<string, QuizRoomState>();
+  private quizTimers = new Map<string, NodeJS.Timeout>();
+  private quizDraftConfig = new Map<
+    string,
+    { questionType: QuizQuestionType; limit: number; seconds: number }
+  >();
   private adminIds = new Set<string>();
   private mandatoryChannels: MandatoryChannelItem[] = [];
   private scheduledReminders: ScheduledReminderItem[] = [];
@@ -368,12 +399,14 @@ export class TelegramBotService {
   private channelsStorePath = path.resolve(process.cwd(), '.qadam-channels.json');
   private stickerCachePath = path.resolve(process.cwd(), '.qadam-sticker-ids.json');
   private offsetStorePath = path.resolve(process.cwd(), '.qadam-poll-offset.json');
+  private langsStorePath = path.resolve(process.cwd(), '.qadam-user-langs.json');
   private lastOffsetSavedAt = 0;
   private otpDeepLinkHandler: OtpDeepLinkHandler | null = null;
   private userbotBridge: UserbotBotBridge | null = null;
   private owlHandler: BotOwlQuestionHandler | null = null;
   private guardControl: BotGuardControlHandler | null = null;
   private onInBotConnected: ((session: TelegramSessionProfile, token: string, chatId: string) => void) | null = null;
+  private onQuizRoomUpdated: ((room: QuizRoomState) => void) | null = null;
 
   constructor() {
     const envToken = process.env.TELEGRAM_BOT_TOKEN?.trim() || '';
@@ -396,6 +429,53 @@ export class TelegramBotService {
     this.loadAdminChannelsFromDisk();
     this.loadStickerFileIdsFromDisk();
     this.loadPollOffsetFromDisk();
+    this.loadUserLanguagesFromDisk();
+  }
+
+  private loadUserLanguagesFromDisk(): void {
+    try {
+      if (!fs.existsSync(this.langsStorePath)) return;
+      const raw = JSON.parse(fs.readFileSync(this.langsStorePath, 'utf8'));
+      if (raw && typeof raw === 'object') {
+        for (const [cid, code] of Object.entries(raw)) {
+          if (isValidBotLang(code)) {
+            this.userLanguages.set(cid, code);
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  private saveUserLanguagesToDisk(): void {
+    try {
+      fs.writeFileSync(
+        this.langsStorePath,
+        JSON.stringify(Object.fromEntries(this.userLanguages.entries()), null, 2),
+        'utf8'
+      );
+    } catch {
+      // ignore
+    }
+  }
+
+  public getChatLanguage(chatId: string): BotLangCode {
+    return this.userLanguages.get(chatId) || 'uz';
+  }
+
+  public hasSelectedLanguage(chatId: string): boolean {
+    return this.userLanguages.has(chatId);
+  }
+
+  public setChatLanguage(chatId: string, lang: BotLangCode): void {
+    if (!chatId || !isValidBotLang(lang)) return;
+    this.userLanguages.set(chatId, lang);
+    this.saveUserLanguagesToDisk();
+  }
+
+  public setQuizRoomListener(cb: (room: QuizRoomState) => void): void {
+    this.onQuizRoomUpdated = cb;
   }
 
   private loadPollOffsetFromDisk(): void {
@@ -879,7 +959,7 @@ export class TelegramBotService {
       botUsername: this.botUsername,
       hasDefaultChatId: Boolean(this.defaultChatId),
       appUrl,
-      isPrivateDevUrl: appUrl.includes('ais-dev-'),
+      isPrivateDevUrl: appUrl.includes('ais-dev-') || appUrl.includes('ais-pre-'),
       stickersCount: PREMIUM_STICKER_LIST.length,
       adminIds: Array.from(this.adminIds),
       mandatoryChannelsCount: this.mandatoryChannels.length,
@@ -932,59 +1012,62 @@ export class TelegramBotService {
   public async initialize(): Promise<void> {
     this.startReminderLoop();
     if (!this.token) return;
-    try {
-      await this.callTelegram('deleteWebhook', { drop_pending_updates: false }).catch(() => null);
-      const me = await this.callTelegram('getMe', {});
-      if (me?.ok && me.result?.username) {
-        this.botUsername = String(me.result.username);
-      }
-      if (me?.ok && me.result?.id) {
-        this.botId = String(me.result.id);
-      }
-      if (this.defaultChatId) {
-        const chatInfo = await this.callTelegram('getChat', { chat_id: this.defaultChatId });
-        if (chatInfo?.ok && chatInfo.result?.username) {
-          this.registerChatIdentity(this.defaultChatId, String(chatInfo.result.username));
+    // Start polling & keep-alive immediately so /start responds with zero startup delay
+    this.startPolling();
+    this.startKeepAlive();
+    void (async () => {
+      try {
+        await this.callTelegram('deleteWebhook', { drop_pending_updates: false }, 5000).catch(() => null);
+        const me = await this.callTelegram('getMe', {}, 6000);
+        if (me?.ok && me.result?.username) {
+          this.botUsername = String(me.result.username);
         }
+        if (me?.ok && me.result?.id) {
+          this.botId = String(me.result.id);
+        }
+        if (this.defaultChatId) {
+          const chatInfo = await this.callTelegram('getChat', { chat_id: this.defaultChatId }, 5000).catch(() => null);
+          if (chatInfo?.ok && chatInfo.result?.username) {
+            this.registerChatIdentity(this.defaultChatId, String(chatInfo.result.username));
+          }
+        }
+        await this.callTelegram('setMyCommands', {
+          commands: [
+            { command: 'start', description: 'Asosiy menyu va til tanlash (10 ta til)' },
+            { command: 'til', description: 'Tilni o‘zgartirish (10 ta til)' },
+            { command: 'viktorina', description: 'Kanal/Guruh va yakka viktorina konstruktori' },
+            { command: 'ovqat', description: 'Arzon talaba taomlari va retseptlar' },
+            { command: 'ruletka', description: 'Adolatli guruh ruletkasi (/ruletka Ali, Vali)' },
+            { command: 'uyqu', description: '90 daqiqa REM uyqu sikli kalkulyatori' },
+            { command: 'najot', description: 'Imtihon oldi 20 daqiqalik najot rejasi' },
+            { command: 'kapsula', description: 'Kelajakka vaqt kapsulasi (/kapsula 60 matn)' },
+            { command: 'profil', description: 'Telefon raqam, kod va 2FA bilan ulash' },
+            { command: 'nazorat_holati', description: '24/7 offline himoya holati va boshqaruv' },
+            { command: 'oyin', description: 'Tezkor aql charxi va hisob o‘yini' },
+            { command: 'flashcard', description: 'Interaktiv fleshkartalar mashqi' },
+            { command: 'kunlik_reja', description: 'Bugungi samarali o‘qish rejasi' },
+            { command: 'motivatsiya', description: 'Kunlik motivatsiya va quvvat' },
+            { command: 'boyqush', description: 'Yordamchi Boyqush (AI talaba maslahatchi)' },
+            { command: 'eslatma', description: 'Telegram eslatma taymeri (/eslatma 10 matn)' },
+            { command: 'fokus', description: 'Pomodoro fokus sessiyasi (/fokus 25)' },
+            { command: 'test', description: 'Mavzu bo‘yicha 5 ta AI test savoli' },
+            { command: 'tarjima', description: 'Tezkor o‘zbekcha ↔ inglizcha tarjima' },
+            { command: 'qisqartir', description: 'Uzun konspektni qisqa tezislarga aylantirish' },
+            { command: 'kalkulyator', description: 'Matematik ifodalarni hisoblash' },
+            { command: 'gpa', description: 'Ballar bo‘yicha tezkor GPA hisoblash' },
+            { command: 'stikerlar', description: '15 ta Premium Liquid Glass stiker' },
+            { command: 'xavfsizlik', description: 'Link, QR va fayllarni tekshirish' },
+            { command: 'admin', description: 'Admin panel va majburiy kanallar' },
+            { command: 'id', description: 'Mening Telegram ID raqamim' },
+            { command: 'yordam', description: 'Barcha komandalar qo‘llanmasi' },
+          ],
+        }, 7000).catch(() => null);
+        await this.syncChatMenuButton();
+        await this.pushProfileMetadataToTelegram();
+      } catch {
+        // Polling remains active even on transient boot network glitch
       }
-      await this.callTelegram('setMyCommands', {
-        commands: [
-          { command: 'start', description: 'Tezkor menyu va Open ilovasi' },
-          { command: 'profil', description: 'Telefon raqam, kod va 2FA bilan ulash' },
-          { command: 'nazorat_holati', description: '24/7 offline himoya holati va boshqaruv' },
-          { command: 'viktorina', description: 'Kunlik bilim viktorinasi (+20 XP)' },
-          { command: 'oyin', description: 'Tezkor aql charxi va hisob o‘yini' },
-          { command: 'flashcard', description: 'Interaktiv fleshkartalar mashqi' },
-          { command: 'kunlik_reja', description: 'Bugungi samarali o‘qish rejasi' },
-          { command: 'motivatsiya', description: 'Kunlik motivatsiya va quvvat' },
-          { command: 'boyqush', description: 'Yordamchi Boyqush (AI talaba maslahatchi)' },
-          { command: 'eslatma', description: 'Telegram eslatma taymeri (/eslatma 10 matn)' },
-          { command: 'fokus', description: 'Pomodoro fokus sessiyasi (/fokus 25)' },
-          { command: 'test', description: 'Mavzu bo‘yicha 5 ta AI test savoli' },
-          { command: 'tarjima', description: 'Tezkor o‘zbekcha ↔ inglizcha tarjima' },
-          { command: 'qisqartir', description: 'Uzun konspektni qisqa tezislarga aylantirish' },
-          { command: 'kalkulyator', description: 'Matematik ifodalarni hisoblash' },
-          { command: 'gpa', description: 'Ballar bo‘yicha tezkor GPA hisoblash' },
-          { command: 'stikerlar', description: '15 ta Premium Liquid Glass stiker' },
-          { command: 'jadval', description: 'Bugungi dars jadvali' },
-          { command: 'vazifalar', description: 'Faol uyga vazifalar' },
-          { command: 'imtihonlar', description: 'Yaqin imtihon kunlari' },
-          { command: 'baholar', description: 'Baholar va GPA statistikasi' },
-          { command: 'reyting', description: 'Peshqadamlar jadvali' },
-          { command: 'xavfsizlik', description: 'Link, QR va fayllarni tekshirish' },
-          { command: 'admin', description: 'Admin panel va majburiy kanallar' },
-          { command: 'id', description: 'Mening Telegram ID raqamim' },
-          { command: 'yordam', description: 'Barcha komandalar qo‘llanmasi' },
-        ],
-      });
-      await this.syncChatMenuButton();
-      await this.pushProfileMetadataToTelegram();
-    } catch {
-      // Keep bot polling active even if initial metadata call hits transient network error
-    } finally {
-      this.startPolling();
-      this.startKeepAlive();
-    }
+    })();
   }
 
   private startKeepAlive(): void {
@@ -1064,45 +1147,81 @@ export class TelegramBotService {
     }
   }
 
-  public buildStartMenu(studentName = 'Talaba'): BotPostPayload {
+  public buildLanguageSelectorPost(currentLang?: BotLangCode): BotPostPayload {
+    const t = getBotStrings(currentLang || 'uz');
+    const colors: ButtonColorVariant[] = ['azure', 'emerald', 'violet', 'amber', 'cyan'];
+    const rows: InlineButtonSpec[][] = [];
+    for (let i = 0; i < BOT_LANGUAGES.length; i += 2) {
+      const pair = BOT_LANGUAGES.slice(i, i + 2);
+      rows.push(
+        pair.map((langItem, idx) => ({
+          text:
+            currentLang === langItem.code
+              ? `✅ ${langItem.label}`
+              : langItem.label,
+          callbackData: `set_lang:${langItem.code}`,
+          color: colors[(i + idx) % colors.length],
+        }))
+      );
+    }
+    return {
+      id: `lang_${Date.now()}`,
+      command: '/til',
+      title: t.langSelectTitle,
+      text: t.langSelectText,
+      sticker: 'welcome',
+      stickerPath: STICKER_PATHS.welcome,
+      buttons: rows,
+      sentLive: false,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  public buildStartMenu(studentName = 'Talaba', lang: BotLangCode = 'uz'): BotPostPayload {
     const appUrl = getAppUrl();
+    const t = getBotStrings(lang);
     return {
       id: `post_${Date.now()}`,
       command: '/start',
       title: this.profile.name,
-      text: [
-        `Assalomu alaykum, ${sanitizeText(studentName, 60)}!`,
-        '',
-        'open — tezkor talaba ekotizimiga xush kelibsiz! Quyidagi rangli tugmalar orqali dars jadvali, uyga vazifa, Viktorina, Aql Charxi o‘yini, Fleshkartalar, Yordamchi Boyqush, 15 ta stiker va 24/7 xavfsizlik himoyasini boshqaring.',
-      ].join('\n'),
+      text: `${t.welcomeGreeting(sanitizeText(studentName, 60))}\n\n${t.welcomeIntro}`,
       sticker: 'welcome',
       stickerPath: STICKER_PATHS.welcome,
       buttons: [
         [
-          { text: '📅 Dars jadvali', callbackData: 'menu_schedule', color: 'azure' },
-          { text: '📚 Uyga vazifalar', callbackData: 'menu_homeworks', color: 'emerald' },
+          { text: t.btnSchedule, callbackData: 'menu_schedule', color: 'azure' },
+          { text: t.btnHomeworks, callbackData: 'menu_homeworks', color: 'emerald' },
         ],
         [
-          { text: '🧠 Viktorina (+XP)', callbackData: 'menu_quiz', color: 'violet' },
-          { text: '🎮 Aql charxi o‘yini', callbackData: 'menu_game', color: 'amber' },
+          { text: t.btnQuiz, callbackData: 'menu_quiz', color: 'violet' },
+          { text: t.btnFood, callbackData: 'menu_food', color: 'amber' },
         ],
         [
-          { text: '🃏 Fleshkartalar', callbackData: 'menu_flashcard', color: 'cyan' },
-          { text: '🦉 Yordamchi Boyqush', callbackData: 'menu_owl', color: 'azure' },
+          { text: t.btnGame, callbackData: 'menu_game', color: 'amber' },
+          { text: t.btnFlashcards, callbackData: 'menu_flashcard', color: 'cyan' },
         ],
         [
-          { text: '📝 Imtihonlar & GPA', callbackData: 'menu_exams', color: 'amber' },
-          { text: '🏆 Peshqadamlar', callbackData: 'menu_leaderboard', color: 'cyan' },
+          { text: t.btnWheel, callbackData: 'menu_wheel', color: 'violet' },
+          { text: t.btnSleep, callbackData: 'menu_sleep', color: 'cyan' },
         ],
         [
-          { text: '✨ 15 ta Stiker', callbackData: 'menu_stickers', color: 'violet' },
-          { text: '🛡️ Xavfsizlik / QR / Link', callbackData: 'menu_security', color: 'rose' },
+          { text: t.btnPanic, callbackData: 'menu_panic', color: 'rose' },
+          { text: t.btnOwl, callbackData: 'menu_owl', color: 'azure' },
         ],
         [
-          { text: '🔗 Profilni ulash', callbackData: 'menu_profile_link', color: 'emerald' },
-          { text: '🔥 Kunlik motivatsiya', callbackData: 'menu_motivation', color: 'amber' },
+          { text: t.btnExams, callbackData: 'menu_exams', color: 'amber' },
+          { text: t.btnLeaderboard, callbackData: 'menu_leaderboard', color: 'cyan' },
         ],
         [
+          { text: t.btnStickers, callbackData: 'menu_stickers', color: 'violet' },
+          { text: t.btnSecurity, callbackData: 'menu_security', color: 'rose' },
+        ],
+        [
+          { text: t.btnLinkProfile, callbackData: 'menu_profile_link', color: 'emerald' },
+          { text: t.btnLanguage, callbackData: 'menu_language', color: 'cyan' },
+        ],
+        [
+          { text: t.btnMotivation, callbackData: 'menu_motivation', color: 'amber' },
           { text: 'open', webAppUrl: appUrl, color: 'azure' },
         ],
       ],
@@ -1111,12 +1230,23 @@ export class TelegramBotService {
     };
   }
 
+  private resolveTargetChat(rawTarget?: string): string | null {
+    const clean = typeof rawTarget === 'string' ? rawTarget.trim() : '';
+    if (isValidChatId(clean)) return clean;
+    if (/^@[a-zA-Z0-9_]{4,64}$/.test(clean)) return clean;
+    if (/^https?:\/\/t\.me\/([a-zA-Z0-9_]{4,64})/i.test(clean)) {
+      const m = /^https?:\/\/t\.me\/([a-zA-Z0-9_]{4,64})/i.exec(clean);
+      if (m?.[1]) return `@${m[1]}`;
+    }
+    return this.defaultChatId;
+  }
+
   public async dispatchToTelegram(
     chatId: string | undefined,
     post: BotPostPayload,
     extraReplyMarkup?: Record<string, unknown>
   ): Promise<boolean> {
-    const targetChat = isValidChatId(chatId) ? chatId.trim() : this.defaultChatId;
+    const targetChat = this.resolveTargetChat(chatId);
     if (!this.token || !targetChat) {
       return false;
     }
@@ -1374,6 +1504,479 @@ export class TelegramBotService {
     return { post, telegramExtraMarkup };
   }
 
+  private buildQuizConstructorPost(chatId: string, lang: BotLangCode = 'uz'): BotPostPayload {
+    const t = getBotStrings(lang);
+    const cfg = this.quizDraftConfig.get(chatId) || {
+      questionType: 'mixed' as QuizQuestionType,
+      limit: 5,
+      seconds: 15,
+    };
+    this.quizDraftConfig.set(chatId, cfg);
+
+    const typeLabel: Record<QuizQuestionType, string> = {
+      abcd: 'A/B/C/D Test',
+      true_false: 'Ha / Yo‘q',
+      blitz: 'Tezkor Mantiq',
+      mixed: 'Aralash',
+    };
+
+    return {
+      id: `quiz_cfg_${Date.now()}`,
+      command: '/viktorina',
+      title: t.quizMenuTitle,
+      text: [
+        t.quizMenuDesc,
+        '',
+        `• Savol turi: ${typeLabel[cfg.questionType]}`,
+        `• Savollar limiti: ${cfg.limit} ta`,
+        `• Dumaloq taymer: har savolga ${cfg.seconds} soniya`,
+      ].join('\n'),
+      sticker: 'idea',
+      stickerPath: STICKER_PATHS.idea,
+      buttons: [
+        [
+          { text: `${cfg.questionType === 'abcd' ? '✅ ' : ''}A/B/C/D`, callbackData: 'quiz_cfg_type:abcd', color: 'azure' },
+          { text: `${cfg.questionType === 'true_false' ? '✅ ' : ''}Ha/Yo‘q`, callbackData: 'quiz_cfg_type:true_false', color: 'emerald' },
+          { text: `${cfg.questionType === 'blitz' ? '✅ ' : ''}Mantiq`, callbackData: 'quiz_cfg_type:blitz', color: 'amber' },
+          { text: `${cfg.questionType === 'mixed' ? '✅ ' : ''}Aralash`, callbackData: 'quiz_cfg_type:mixed', color: 'violet' },
+        ],
+        [
+          { text: `${cfg.limit === 3 ? '✅ ' : ''}3 savol`, callbackData: 'quiz_cfg_limit:3', color: 'cyan' },
+          { text: `${cfg.limit === 5 ? '✅ ' : ''}5 savol`, callbackData: 'quiz_cfg_limit:5', color: 'cyan' },
+          { text: `${cfg.limit === 10 ? '✅ ' : ''}10 savol`, callbackData: 'quiz_cfg_limit:10', color: 'cyan' },
+          { text: `${cfg.limit === 15 ? '✅ ' : ''}15 savol`, callbackData: 'quiz_cfg_limit:15', color: 'cyan' },
+        ],
+        [
+          { text: `${cfg.seconds === 10 ? '✅ ' : ''}⏱️ 10s`, callbackData: 'quiz_cfg_sec:10', color: 'amber' },
+          { text: `${cfg.seconds === 15 ? '✅ ' : ''}⏱️ 15s`, callbackData: 'quiz_cfg_sec:15', color: 'amber' },
+          { text: `${cfg.seconds === 20 ? '✅ ' : ''}⏱️ 20s`, callbackData: 'quiz_cfg_sec:20', color: 'amber' },
+          { text: `${cfg.seconds === 30 ? '✅ ' : ''}⏱️ 30s`, callbackData: 'quiz_cfg_sec:30', color: 'amber' },
+        ],
+        [
+          {
+            text: '🚀 Shu chat / guruhda boshlash',
+            callbackData: `quiz_launch_here:${cfg.questionType}:${cfg.limit}:${cfg.seconds}`,
+            color: 'emerald',
+          },
+        ],
+        [
+          { text: 'open (Kanal/Guruh konstruktori)', webAppUrl: getAppUrl(), color: 'azure' },
+        ],
+      ],
+      sentLive: false,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  public async createAndStartQuizRoom(params: {
+    title?: string;
+    hostName?: string;
+    targetChatId?: string;
+    questionType?: QuizQuestionType;
+    topic?: string;
+    questionLimit?: number;
+    secondsPerQuestion?: number;
+    customQuestions?: QuizQuestionDef[];
+    lang?: BotLangCode;
+  }): Promise<{ room: QuizRoomState; dispatchedToTelegram: boolean }> {
+    const roomId = `qz_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const questionType: QuizQuestionType = params.questionType || 'mixed';
+    const questionLimit = Math.max(1, Math.min(30, Math.round(params.questionLimit || 5)));
+    const secondsPerQuestion = Math.max(8, Math.min(60, Math.round(params.secondsPerQuestion || 15)));
+    const questions = buildQuizQuestionSet({
+      questionType,
+      topic: params.topic,
+      questionLimit,
+      customQuestions: params.customQuestions,
+    });
+
+    const targetChatId =
+      params.targetChatId && params.targetChatId !== 'web_solo'
+        ? this.resolveTargetChat(params.targetChatId) || params.targetChatId.trim()
+        : 'web_solo';
+
+    const room: QuizRoomState = {
+      roomId,
+      title: sanitizeText(params.title || 'open Jonli Viktorina', 90) || 'open Jonli Viktorina',
+      hostName: sanitizeText(params.hostName || 'Talaba', 60) || 'Talaba',
+      targetChatId,
+      questionType,
+      topic: sanitizeText(params.topic || 'Aralash', 40) || 'Aralash',
+      questionLimit: questions.length,
+      secondsPerQuestion,
+      questions,
+      currentIndex: 0,
+      questionStartedAt: Date.now(),
+      status: 'running',
+      participants: {},
+      createdAt: Date.now(),
+    };
+
+    this.quizRooms.set(roomId, room);
+    let dispatchedToTelegram = false;
+
+    if (targetChatId !== 'web_solo' && this.token) {
+      dispatchedToTelegram = await this.sendQuizRoundToTelegram(roomId, 0, params.lang);
+      this.scheduleQuizNextRound(roomId, params.lang);
+    }
+
+    this.onQuizRoomUpdated?.(room);
+    return { room, dispatchedToTelegram };
+  }
+
+  private scheduleQuizNextRound(roomId: string, lang?: BotLangCode): void {
+    const existing = this.quizTimers.get(roomId);
+    if (existing) clearTimeout(existing);
+
+    const room = this.quizRooms.get(roomId);
+    if (!room || room.status !== 'running') return;
+
+    const timer = setTimeout(() => {
+      void this.advanceOrFinishQuizRoom(roomId, lang);
+    }, room.secondsPerQuestion * 1000);
+    timer.unref?.();
+    this.quizTimers.set(roomId, timer);
+  }
+
+  private async sendQuizRoundToTelegram(
+    roomId: string,
+    qIdx: number,
+    lang: BotLangCode = 'uz'
+  ): Promise<boolean> {
+    const room = this.quizRooms.get(roomId);
+    if (!room || !this.token || room.targetChatId === 'web_solo') return false;
+    const q = room.questions[qIdx];
+    if (!q) return false;
+
+    const t = getBotStrings(lang);
+    const letters = ['A', 'B', 'C', 'D'];
+    const colors: ButtonColorVariant[] = ['azure', 'emerald', 'violet', 'amber'];
+
+    const optionButtons: InlineButtonSpec[] = q.options.map((_, i) => ({
+      text: q.options.length === 2 ? q.options[i] : `${letters[i]} variant`,
+      callbackData: `gquiz_ans:${roomId}:${qIdx}:${i}`,
+      color: colors[i % colors.length],
+    }));
+
+    const rows: InlineButtonSpec[][] = [];
+    if (optionButtons.length <= 2) {
+      rows.push(optionButtons);
+    } else {
+      rows.push(optionButtons.slice(0, 2));
+      rows.push(optionButtons.slice(2, 4));
+    }
+    rows.push([
+      { text: t.quizNextBtn, callbackData: `gquiz_next:${roomId}`, color: 'cyan' },
+      { text: t.quizFinishBtn, callbackData: `gquiz_finish:${roomId}`, color: 'rose' },
+    ]);
+
+    const post: BotPostPayload = {
+      id: `qround_${roomId}_${qIdx}`,
+      command: '/viktorina',
+      title: t.quizQuestionHeader(q.topic, qIdx + 1, room.questions.length, room.secondsPerQuestion),
+      text: [
+        `🏆 ${room.title} (Tuzuvchi: ${room.hostName})`,
+        '',
+        q.question,
+        '',
+        ...q.options.map((opt, idx) => `${q.options.length === 2 ? '•' : `${letters[idx]})`} ${opt}`),
+        '',
+        t.quizTimerHint(room.secondsPerQuestion),
+      ].join('\n'),
+      sticker: 'idea',
+      stickerPath: STICKER_PATHS.idea,
+      buttons: rows,
+      sentLive: true,
+      timestamp: new Date().toISOString(),
+    };
+
+    const inlineKeyboard = post.buttons.map((row) =>
+      row.map((btn) =>
+        btn.webAppUrl
+          ? { text: btn.text, web_app: { url: btn.webAppUrl } }
+          : { text: btn.text, callback_data: btn.callbackData || 'menu_quiz' }
+      )
+    );
+
+    const res = await this.callTelegram(
+      'sendMessage',
+      {
+        chat_id: this.resolveTargetChat(room.targetChatId) || room.targetChatId,
+        text: `${post.title}\n\n${post.text}`,
+        disable_web_page_preview: true,
+        reply_markup: { inline_keyboard: inlineKeyboard },
+      },
+      9000
+    ).catch(() => null);
+
+    return Boolean(res?.ok);
+  }
+
+  public recordQuizAnswer(params: {
+    roomId: string;
+    questionIndex: number;
+    optionIndex: number;
+    participantId: string;
+    participantName: string;
+    participantUsername?: string;
+  }): {
+    ok: boolean;
+    alreadyAnswered?: boolean;
+    isCorrect?: boolean;
+    correctText?: string;
+    participantScore?: { correct: number; wrong: number; totalScore: number };
+    room?: QuizRoomState;
+  } {
+    const room = this.quizRooms.get(params.roomId);
+    if (!room) return { ok: false };
+    const q = room.questions[params.questionIndex];
+    if (!q) return { ok: false };
+
+    const pid = String(params.participantId || 'anon');
+    if (!room.participants[pid]) {
+      room.participants[pid] = {
+        id: pid,
+        name: sanitizeText(params.participantName || 'Talaba', 60) || 'Talaba',
+        username: params.participantUsername,
+        correct: 0,
+        wrong: 0,
+        totalScore: 0,
+        totalTimeMs: 0,
+        answers: {},
+      };
+    }
+    const p = room.participants[pid];
+    if (p.answers[params.questionIndex] !== undefined) {
+      return {
+        ok: true,
+        alreadyAnswered: true,
+        participantScore: { correct: p.correct, wrong: p.wrong, totalScore: p.totalScore },
+        room,
+      };
+    }
+
+    p.answers[params.questionIndex] = params.optionIndex;
+    const elapsedMs = Math.max(200, Math.min(room.secondsPerQuestion * 1000, Date.now() - room.questionStartedAt));
+    p.totalTimeMs += elapsedMs;
+    const isCorrect = params.optionIndex === q.correctIndex;
+    if (isCorrect) {
+      p.correct += 1;
+      const speedBonus = Math.max(0, Math.round(50 * (1 - elapsedMs / (room.secondsPerQuestion * 1000))));
+      p.totalScore += 100 + speedBonus;
+    } else {
+      p.wrong += 1;
+    }
+
+    this.onQuizRoomUpdated?.(room);
+    return {
+      ok: true,
+      alreadyAnswered: false,
+      isCorrect,
+      correctText: q.options[q.correctIndex],
+      participantScore: { correct: p.correct, wrong: p.wrong, totalScore: p.totalScore },
+      room,
+    };
+  }
+
+  public async advanceOrFinishQuizRoom(roomId: string, lang: BotLangCode = 'uz'): Promise<QuizRoomState | null> {
+    const room = this.quizRooms.get(roomId);
+    if (!room) return null;
+    if (room.status === 'finished') return room;
+
+    const nextIdx = room.currentIndex + 1;
+    if (nextIdx >= room.questions.length) {
+      return this.finishQuizRoomAndBroadcast(roomId, lang);
+    }
+
+    room.currentIndex = nextIdx;
+    room.questionStartedAt = Date.now();
+    this.onQuizRoomUpdated?.(room);
+    if (room.targetChatId !== 'web_solo' && this.token) {
+      await this.sendQuizRoundToTelegram(roomId, nextIdx, lang);
+      this.scheduleQuizNextRound(roomId, lang);
+    }
+    return room;
+  }
+
+  public async finishQuizRoomAndBroadcast(roomId: string, lang: BotLangCode = 'uz'): Promise<QuizRoomState | null> {
+    const room = this.quizRooms.get(roomId);
+    if (!room) return null;
+    const existing = this.quizTimers.get(roomId);
+    if (existing) {
+      clearTimeout(existing);
+      this.quizTimers.delete(roomId);
+    }
+    room.status = 'finished';
+    room.finishedAt = Date.now();
+    this.onQuizRoomUpdated?.(room);
+
+    if (room.targetChatId !== 'web_solo' && this.token && !room.postedSummaryToTelegram) {
+      room.postedSummaryToTelegram = true;
+      const t = getBotStrings(lang);
+      const ranked = getSortedQuizLeaderboard(room);
+      const lines = formatQuizLeaderboardLines(room);
+      await this.dispatchToTelegram(room.targetChatId, {
+        id: `qres_${roomId}`,
+        command: '/viktorina',
+        title: `${t.quizLeaderboardTitle} · ${room.title}`,
+        text: [
+          `Savollar soni: ${room.questions.length} ta · Ishtirokchilar: ${ranked.length} nafar`,
+          '',
+          ...lines,
+          '',
+          'Yana bellashish uchun /viktorina bosing!',
+        ].join('\n'),
+        sticker: 'trophy',
+        stickerPath: STICKER_PATHS.trophy,
+        buttons: [
+          [
+            { text: '🔄 Yangi viktorina', callbackData: 'menu_quiz', color: 'violet' },
+            { text: 'open', webAppUrl: getAppUrl(), color: 'azure' },
+          ],
+        ],
+        sentLive: true,
+        timestamp: new Date().toISOString(),
+      }).catch(() => false);
+    }
+
+    return room;
+  }
+
+  public getQuizRoom(roomId: string): QuizRoomState | null {
+    return this.quizRooms.get(roomId) || null;
+  }
+
+  private buildFoodMenuPost(lang: BotLangCode = 'uz'): BotPostPayload {
+    const t = getBotStrings(lang);
+    return {
+      id: `food_${Date.now()}`,
+      command: '/ovqat',
+      title: t.foodTitle,
+      text: [
+        t.foodIntro,
+        '',
+        '1. 🍚 Talaba Tushlik Osh (Minutka Palov) — ~12,000 so‘m · 25 daq',
+        '2. 🍝 Tuxumli Makaron & Pishloq — ~8,500 so‘m · 12 daq',
+        '3. 🌯 Uy Sharoitida Talaba Lavash — ~14,000 so‘m · 15 daq',
+        '4. 🥣 Nonushta Ovsiyanka & Banan/Asal — ~7,000 so‘m · 7 daq',
+        '5. 🍗 Grechka + Tovuq Filesi — ~10,000 so‘m · 15 daq',
+        '',
+        'Animatsiyali jonli pishirish va byudjet hisoblagichini open ilovasining «Talaba Ovqat» bo‘limida sinab ko‘ring!',
+      ].join('\n'),
+      sticker: 'coffee',
+      stickerPath: STICKER_PATHS.coffee,
+      buttons: [
+        [
+          { text: '🍚 Osh retsepti', callbackData: 'food_pick:osh', color: 'amber' },
+          { text: '🍝 Makaron retsepti', callbackData: 'food_pick:makaron', color: 'emerald' },
+        ],
+        [
+          { text: '🌯 Lavash retsepti', callbackData: 'food_pick:lavash', color: 'rose' },
+          { text: '🥣 Ovsiyanka', callbackData: 'food_pick:ovsiyanka', color: 'cyan' },
+        ],
+        [{ text: 'open · Jonli Oshxona', webAppUrl: getAppUrl(), color: 'azure' }],
+      ],
+      sentLive: false,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  private buildWheelPost(namesArg: string, lang: BotLangCode = 'uz'): BotPostPayload {
+    const t = getBotStrings(lang);
+    const items = namesArg
+      .split(/[,;\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const pool = items.length >= 2 ? items : ['Ali', 'Madina', 'Javohir', 'Aziza', 'Sardor', 'Dilnoza'];
+    const winner = pool[Math.floor(Math.random() * pool.length)];
+    return {
+      id: `wheel_${Date.now()}`,
+      command: '/ruletka',
+      title: t.wheelTitle,
+      text: [
+        `Ishtirokchilar (${pool.length} ta): ${pool.join(' · ')}`,
+        '',
+        `🎯 Ruletka g‘olibi (Navbat egasi): ${winner}!`,
+        '',
+        items.length < 2 ? t.wheelIntro : 'Adolatli tasodifiy tanlov yakunlandi!',
+      ].join('\n'),
+      sticker: 'trophy',
+      stickerPath: STICKER_PATHS.trophy,
+      buttons: [
+        [
+          { text: '🎡 Qayta aylantirish', callbackData: 'menu_wheel', color: 'violet' },
+          { text: 'open (Animatsiyali g‘ildirak)', webAppUrl: getAppUrl(), color: 'azure' },
+        ],
+      ],
+      sentLive: false,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  private buildSleepCyclesPost(wakeArg: string, lang: BotLangCode = 'uz'): BotPostPayload {
+    const t = getBotStrings(lang);
+    const match = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(wakeArg.trim());
+    const wakeMins = match ? Number(match[1]) * 60 + Number(match[2]) : 8 * 60 + 30;
+    const fmt = (totalM: number) => {
+      const m = ((totalM % 1440) + 1440) % 1440;
+      const hh = Math.floor(m / 60);
+      const mm = m % 60;
+      return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+    };
+    const cycles = [6, 5, 4].map((c) => ({
+      c,
+      hours: (c * 1.5).toFixed(1),
+      bed: fmt(wakeMins - c * 90 - 15),
+    }));
+    return {
+      id: `sleep_${Date.now()}`,
+      command: '/uyqu',
+      title: t.sleepTitle,
+      text: [
+        t.sleepIntro,
+        `⏰ Uyg‘onish vaqti: ${fmt(wakeMins)}`,
+        '',
+        ...cycles.map((x) => `• ${x.c} ta sikl (${x.hours} soat uyqu) → Soat ${x.bed} da uxlang`),
+        '',
+        'O‘zingizning uyg‘onish soatingizni tekshirish uchun: /uyqu 07:30',
+      ].join('\n'),
+      sticker: 'focus',
+      stickerPath: STICKER_PATHS.focus,
+      buttons: [[{ text: 'open · Uyqu kalkulyatori', webAppUrl: getAppUrl(), color: 'azure' }]],
+      sentLive: false,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  private buildExamPanicPost(subjectArg: string, lang: BotLangCode = 'uz'): BotPostPayload {
+    const t = getBotStrings(lang);
+    const subj = sanitizeText(subjectArg, 60) || 'Asosiy imtihon';
+    return {
+      id: `panic_${Date.now()}`,
+      command: '/najot',
+      title: `${t.panicTitle} · ${subj}`,
+      text: [
+        t.panicIntro,
+        '',
+        '1️⃣ 2 daqiqa: 4-4-4 nafas mashqi (4s nafas oling, 4s ushlang, 4s chiqaring).',
+        `2️⃣ 12 daqiqa: "${subj}" bo‘yicha faqat TOP-5 asosiy formula va ta’riflarni ovoz chiqarib takrorlang.`,
+        '3️⃣ 6 daqiqa: 1 ta mini-viktorina (+XP) ishlab miyani uyg‘oting.',
+        '',
+        'Siz uddalaysiz! Boyqush jamoasi siz bilan!',
+      ].join('\n'),
+      sticker: 'streak',
+      stickerPath: STICKER_PATHS.streak,
+      buttons: [
+        [
+          { text: '🍅 25 daq Fokus boshlash', callbackData: 'start_focus_25', color: 'emerald' },
+          { text: '🧠 Viktorina', callbackData: 'menu_quiz', color: 'violet' },
+        ],
+      ],
+      sentLive: false,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
   private buildQuizPost(questionIdx?: number): BotPostPayload {
     const idx =
       typeof questionIdx === 'number' && questionIdx >= 0 && questionIdx < QUIZ_BANK.length
@@ -1534,6 +2137,263 @@ export class TelegramBotService {
     };
   }
 
+  public async processWebCallback(params: {
+    chatId: string;
+    callbackData: string;
+    fullName?: string;
+    dispatchLive?: boolean;
+  }): Promise<{
+    post: BotPostPayload;
+    lang?: BotLangCode;
+    quizRoom?: QuizRoomState;
+  }> {
+    const chatId = params.chatId || 'studio_web_chat';
+    const data = String(params.callbackData || '').trim();
+    const fullName = sanitizeText(params.fullName || 'Talaba', 80) || 'Talaba';
+    const sendLive = Boolean(params.dispatchLive);
+    const userLang = this.getChatLanguage(chatId);
+
+    const finish = async (
+      post: BotPostPayload,
+      extra?: { lang?: BotLangCode; quizRoom?: QuizRoomState }
+    ) => {
+      let sentLive = false;
+      if (sendLive) {
+        sentLive = await this.dispatchToTelegram(chatId, post);
+      }
+      return {
+        post: { ...post, sentLive },
+        lang: extra?.lang,
+        quizRoom: extra?.quizRoom,
+      };
+    };
+
+    if (data === 'menu_language') {
+      return finish(this.buildLanguageSelectorPost(userLang));
+    }
+
+    if (data.startsWith('set_lang:')) {
+      const picked = data.slice('set_lang:'.length);
+      if (isValidBotLang(picked)) {
+        this.setChatLanguage(chatId, picked);
+        const menuPost = this.buildStartMenu(fullName, picked);
+        return finish(menuPost, { lang: picked });
+      }
+    }
+
+    if (data === 'menu_food') {
+      return finish(this.buildFoodMenuPost(userLang));
+    }
+
+    if (data.startsWith('food_pick:')) {
+      const fKey = data.slice('food_pick:'.length);
+      const recipes: Record<string, { title: string; text: string }> = {
+        osh: {
+          title: '🍚 Talaba Tushlik Osh (12,000 so‘m · 25 daq)',
+          text: 'Masalliqlar: 200g guruch, 1 dona sabzi, 1 piyoz, 100g go‘sht yoki tovuq, ozgina no‘xat va zira.\n1. Piyoz va sabzini qovuring.\n2. Suv solib 10 daqiqa qaynating.\n3. Guruchni solib past olovda 12 daq damlang!',
+        },
+        makaron: {
+          title: '🍝 Tuxumli Makaron & Pishloq (8,500 so‘m · 12 daq)',
+          text: 'Masalliqlar: 200g makaron, 2 dona tuxum, 30g pishloq, tuz/murch.\n1. Makaronni 8 daqiqa qaynating.\n2. Skovorodkada tuxumni aralashtirib pishloq seping.\n3. Ko‘kat bilan darhol torting!',
+        },
+        lavash: {
+          title: '🌯 Uy Sharoitida Talaba Lavash (14,000 so‘m · 15 daq)',
+          text: 'Masalliqlar: 1 lavash xamiri, 150g tovuq filesi, pomidor, bodring, sous.\n1. Tovuqni 7 daqiqa qovuring.\n2. Sabzavotlar bilan o‘rab skovorodkada qizartiring!',
+        },
+        ovsiyanka: {
+          title: '🥣 Nonushta Ovsiyanka & Banan (7,000 so‘m · 7 daq)',
+          text: 'Masalliqlar: 80g suli yormasi, sut yoki suv, 1 banan, 1 qoshiq asal.\n1. Sulini 5 daqiqa qaynating.\n2. Banan va asal bilan imtihon oldi miya quvvatini oling!',
+        },
+      };
+      const r = recipes[fKey] || recipes.osh;
+      return finish({
+        id: `food_rec_${Date.now()}`,
+        command: '/ovqat',
+        title: r.title,
+        text: r.text,
+        sticker: 'coffee',
+        stickerPath: STICKER_PATHS.coffee,
+        buttons: [
+          [
+            { text: '🍽️ Boshqa taomlar', callbackData: 'menu_food', color: 'amber' },
+            { text: 'open · Oshxona Studiyasi', webAppUrl: getAppUrl(), color: 'azure' },
+          ],
+        ],
+        sentLive: false,
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    if (data === 'menu_wheel') {
+      return finish(this.buildWheelPost('', userLang));
+    }
+
+    if (data === 'menu_sleep') {
+      return finish(this.buildSleepCyclesPost('08:30', userLang));
+    }
+
+    if (data === 'menu_panic') {
+      return finish(this.buildExamPanicPost('', userLang));
+    }
+
+    if (data === 'menu_quiz') {
+      return finish(this.buildQuizConstructorPost(chatId, userLang));
+    }
+
+    if (data.startsWith('quiz_cfg_type:')) {
+      const qt = data.slice('quiz_cfg_type:'.length) as QuizQuestionType;
+      const cur = this.quizDraftConfig.get(chatId) || { questionType: 'mixed', limit: 5, seconds: 15 };
+      this.quizDraftConfig.set(chatId, { ...cur, questionType: qt });
+      return finish(this.buildQuizConstructorPost(chatId, userLang));
+    }
+
+    if (data.startsWith('quiz_cfg_limit:')) {
+      const lim = Math.max(1, Math.min(30, Number(data.slice('quiz_cfg_limit:'.length)) || 5));
+      const cur = this.quizDraftConfig.get(chatId) || { questionType: 'mixed', limit: 5, seconds: 15 };
+      this.quizDraftConfig.set(chatId, { ...cur, limit: lim });
+      return finish(this.buildQuizConstructorPost(chatId, userLang));
+    }
+
+    if (data.startsWith('quiz_cfg_sec:')) {
+      const sec = Math.max(8, Math.min(60, Number(data.slice('quiz_cfg_sec:'.length)) || 15));
+      const cur = this.quizDraftConfig.get(chatId) || { questionType: 'mixed', limit: 5, seconds: 15 };
+      this.quizDraftConfig.set(chatId, { ...cur, seconds: sec });
+      return finish(this.buildQuizConstructorPost(chatId, userLang));
+    }
+
+    if (data.startsWith('quiz_launch_here:')) {
+      const [, qtRaw, limRaw, secRaw] = data.split(':');
+      const { room, dispatchedToTelegram } = await this.createAndStartQuizRoom({
+        title: 'open Viktorina Bellashuvi',
+        hostName: fullName,
+        targetChatId: sendLive ? chatId : 'web_solo',
+        questionType: (qtRaw as QuizQuestionType) || 'mixed',
+        questionLimit: Number(limRaw) || 5,
+        secondsPerQuestion: Number(secRaw) || 15,
+        lang: userLang,
+      });
+      const q0 = room.questions[0];
+      const letters = ['A', 'B', 'C', 'D'];
+      const post: BotPostPayload = {
+        id: `qstart_${room.roomId}`,
+        command: '/viktorina',
+        title: `🧠 ${room.title} — 1/${room.questionLimit}-savol (${room.secondsPerQuestion}s)`,
+        text: q0
+          ? [
+              q0.question,
+              '',
+              ...q0.options.map((o, i) => `${q0.options.length === 2 ? '•' : `${letters[i]})`} ${o}`),
+              '',
+              dispatchedToTelegram
+                ? '✅ Savol Telegram guruh/chatga yuborildi!'
+                : '⏱️ Dumaloq taymer va jonli arena Viktorina bo‘limida ham tayyor!',
+            ].join('\n')
+          : 'Viktorina boshlandi!',
+        sticker: 'idea',
+        stickerPath: STICKER_PATHS.idea,
+        buttons: q0
+          ? [
+              q0.options.map((o, i) => ({
+                text: q0.options.length === 2 ? o : `${letters[i]}`,
+                callbackData: `gquiz_ans:${room.roomId}:0:${i}`,
+                color: (['azure', 'emerald', 'violet', 'amber'] as const)[i % 4],
+              })),
+              [{ text: '🏁 Yakunlash va natija', callbackData: `gquiz_finish:${room.roomId}`, color: 'rose' }],
+            ]
+          : [],
+        sentLive: dispatchedToTelegram,
+        timestamp: new Date().toISOString(),
+      };
+      return { post, quizRoom: room };
+    }
+
+    if (data.startsWith('gquiz_ans:')) {
+      const [, roomId, qIdxRaw, optIdxRaw] = data.split(':');
+      const res = this.recordQuizAnswer({
+        roomId,
+        questionIndex: Number(qIdxRaw),
+        optionIndex: Number(optIdxRaw),
+        participantId: chatId,
+        participantName: fullName,
+      });
+      const nextRoom = await this.advanceOrFinishQuizRoom(roomId, userLang);
+      const qNext = nextRoom && nextRoom.status === 'running' ? nextRoom.questions[nextRoom.currentIndex] : null;
+      const letters = ['A', 'B', 'C', 'D'];
+      if (qNext && nextRoom) {
+        return {
+          post: {
+            id: `gq_next_${Date.now()}`,
+            command: '/viktorina',
+            title: `${res.isCorrect ? '✅ To‘g‘ri!' : `❌ To‘g‘risi: ${res.correctText || ''}`} · ${nextRoom.currentIndex + 1}/${nextRoom.questionLimit}`,
+            text: [
+              qNext.question,
+              '',
+              ...qNext.options.map((o, i) => `${qNext.options.length === 2 ? '•' : `${letters[i]})`} ${o}`),
+            ].join('\n'),
+            sticker: res.isCorrect ? 'trophy' : 'idea',
+            stickerPath: res.isCorrect ? STICKER_PATHS.trophy : STICKER_PATHS.idea,
+            buttons: [
+              qNext.options.map((o, i) => ({
+                text: qNext.options.length === 2 ? o : `${letters[i]}`,
+                callbackData: `gquiz_ans:${roomId}:${nextRoom.currentIndex}:${i}`,
+                color: (['azure', 'emerald', 'violet', 'amber'] as const)[i % 4],
+              })),
+            ],
+            sentLive: false,
+            timestamp: new Date().toISOString(),
+          },
+          quizRoom: nextRoom,
+        };
+      }
+      const lines = nextRoom ? formatQuizLeaderboardLines(nextRoom) : [];
+      return {
+        post: {
+          id: `gq_done_${Date.now()}`,
+          command: '/viktorina',
+          title: '🏆 Viktorina Yakunlandi!',
+          text: [
+            res.isCorrect ? '✅ Oxirgi javob to‘g‘ri!' : `❌ Oxirgi javob: ${res.correctText || ''}`,
+            '',
+            ...lines,
+          ].join('\n'),
+          sticker: 'trophy',
+          stickerPath: STICKER_PATHS.trophy,
+          buttons: [[{ text: '🔄 Yangi viktorina', callbackData: 'menu_quiz', color: 'violet' }]],
+          sentLive: false,
+          timestamp: new Date().toISOString(),
+        },
+        quizRoom: nextRoom || undefined,
+      };
+    }
+
+    if (data.startsWith('gquiz_finish:')) {
+      const roomId = data.slice('gquiz_finish:'.length);
+      const done = await this.finishQuizRoomAndBroadcast(roomId, userLang);
+      const lines = done ? formatQuizLeaderboardLines(done) : [];
+      return {
+        post: {
+          id: `gq_fin_${Date.now()}`,
+          command: '/viktorina',
+          title: '🏆 Kim nechta topdi? — Yakuniy natija',
+          text: lines.join('\n') || 'Viktorina yakunlandi.',
+          sticker: 'trophy',
+          stickerPath: STICKER_PATHS.trophy,
+          buttons: [[{ text: '🔄 Yangi viktorina', callbackData: 'menu_quiz', color: 'violet' }]],
+          sentLive: Boolean(done?.postedSummaryToTelegram),
+          timestamp: new Date().toISOString(),
+        },
+        quizRoom: done || undefined,
+      };
+    }
+
+    return this.processBotConversationTurn({
+      chatId,
+      text: data,
+      fullName,
+      dispatchLive: sendLive,
+    });
+  }
+
   public async processBotConversationTurn(params: {
     chatId: string;
     text?: string;
@@ -1595,6 +2455,8 @@ export class TelegramBotService {
 
     const knownSlash = [
       '/start',
+      '/til',
+      '/language',
       '/jadval',
       '/vazifalar',
       '/imtihonlar',
@@ -1615,6 +2477,11 @@ export class TelegramBotService {
       '/gpa',
       '/nazorat_holati',
       '/viktorina',
+      '/ovqat',
+      '/ruletka',
+      '/uyqu',
+      '/najot',
+      '/kapsula',
       '/oyin',
       '/flashcard',
       '/kunlik_reja',
@@ -1975,8 +2842,69 @@ export class TelegramBotService {
       });
     }
 
+    if (rawText.startsWith('/til') || rawText.startsWith('/language')) {
+      return respond(this.buildLanguageSelectorPost(this.getChatLanguage(chatId)));
+    }
+
     if (rawText.startsWith('/viktorina')) {
-      return respond(this.buildQuizPost());
+      return respond(this.buildQuizConstructorPost(chatId, this.getChatLanguage(chatId)));
+    }
+
+    if (rawText.startsWith('/ovqat')) {
+      return respond(this.buildFoodMenuPost(this.getChatLanguage(chatId)));
+    }
+
+    if (rawText.startsWith('/ruletka')) {
+      const arg = rawText.replace(/^\/ruletka\s*/i, '').trim();
+      return respond(this.buildWheelPost(arg, this.getChatLanguage(chatId)));
+    }
+
+    if (rawText.startsWith('/uyqu')) {
+      const arg = rawText.replace(/^\/uyqu\s*/i, '').trim();
+      return respond(this.buildSleepCyclesPost(arg, this.getChatLanguage(chatId)));
+    }
+
+    if (rawText.startsWith('/najot')) {
+      const arg = rawText.replace(/^\/najot\s*/i, '').trim();
+      return respond(this.buildExamPanicPost(arg, this.getChatLanguage(chatId)));
+    }
+
+    if (rawText.startsWith('/kapsula')) {
+      const arg = rawText.replace(/^\/kapsula\s*/i, '').trim();
+      const match = /^(\d{1,5})\s+(.+)$/.exec(arg);
+      if (!match) {
+        return respond({
+          id: `cap_help_${Date.now()}`,
+          command: '/kapsula',
+          title: '⏳ Talaba Vaqt Kapsulasi',
+          text: 'Kelajakdagi o‘zingizga xat yozing! Masalan:\n/kapsula 120 Imtihondan 95+ oldim deb umid qilaman!',
+          sticker: 'gift',
+          stickerPath: STICKER_PATHS.gift,
+          buttons: [[{ text: 'open · Vaqt Kapsulasi', webAppUrl: getAppUrl(), color: 'azure' }]],
+          sentLive: false,
+          timestamp: new Date().toISOString(),
+        });
+      }
+      const mins = Math.max(1, Math.min(1440, Number(match[1])));
+      const body = match[2].trim();
+      this.scheduleReminder({
+        chatId,
+        minutes: mins,
+        title: '⏳ Vaqt Kapsulasidan Xabar!',
+        text: `O‘zingizga yozgan xabaringiz:\n"${body}"`,
+        sticker: 'gift',
+      });
+      return respond({
+        id: `cap_ok_${Date.now()}`,
+        command: '/kapsula',
+        title: `⏳ Vaqt Kapsulasi Muhrlandi (${mins} daq)`,
+        text: `"${body}"\n\nBelgilangan vaqtda bot ushbu xabarni o‘zi qaytarib yuboradi!`,
+        sticker: 'gift',
+        stickerPath: STICKER_PATHS.gift,
+        buttons: [],
+        sentLive: false,
+        timestamp: new Date().toISOString(),
+      });
     }
 
     if (rawText.startsWith('/oyin')) {
@@ -2360,36 +3288,36 @@ export class TelegramBotService {
     }
 
     if (rawText.startsWith('/yordam')) {
+      const lang = this.getChatLanguage(chatId);
+      const t = getBotStrings(lang);
       return respond({
         id: `help_all_${Date.now()}`,
         command: '/yordam',
-        title: '🚀 Qadam Bot — Barcha Foydali Imkoniyatlar',
+        title: t.helpTitle,
         text: [
-          '• /start — Asosiy menyu va open ilovasi',
-          '• /profil — Telegram profilingizni bot ichida ulash (24/7 offline himoya)',
-          '• /nazorat_holati — Offline profil himoyasini ko‘rish / pauza qilish',
-          '• /viktorina — Fanlardan interaktiv viktorina (+20 XP)',
-          '• /oyin — Aql charxi tezkor hisob o‘yini',
-          '• /flashcard — Qisqa savol-javob fleshkartalar',
-          '• /kunlik_reja — Bugungi tartibli o‘quv reja',
-          '• /motivatsiya — Kunlik talaba motivatsiyasi',
-          '• /boyqush <savol> — AI Yordamchi Boyqush maslahati',
-          '• /eslatma <daqiqa> <matn> — Telegram eslatma taymeri',
-          '• /fokus [25|50] — Pomodoro fokus taymeri',
+          '• /start — Til tanlash (10 ta til) va asosiy menyu',
+          '• /til — Tilni o‘zgartirish (🇺🇿 🇷🇺 🇬🇧 🇹🇷 🇰🇿 🇰🇬 🇹🇯 🇸🇦 🇩🇪 🇰🇷)',
+          '• /viktorina — Guruh/Kanal va yakka viktorina konstruktori',
+          '• /ovqat — Arzon talaba taomlari va byudjet retseptlari',
+          '• /ruletka <ismlar> — Adolatli guruh ruletkasi',
+          '• /uyqu [HH:MM] — 90 daq REM uyqu sikllari',
+          '• /najot [fan] — Imtihon oldi 20 daq omon qolish rejasi',
+          '• /kapsula <daq> <xat> — Kelajakdagi o‘zingizga vaqt kapsulasi',
+          '• /profil — Telegram profilingizni bot ichida ulash (24/7 himoya)',
+          '• /oyin · /flashcard · /kunlik_reja · /motivatsiya',
+          '• /boyqush <savol> · /eslatma <daq> <matn> · /fokus [25|50]',
           '• /test <mavzu> · /tarjima <matn> · /qisqartir <matn>',
-          '• /kalkulyator <ifoda> · /gpa <ballar>',
-          '• /stikerlar — 15 ta Premium stiker · /xavfsizlik — Link/QR/Fayl nazorati',
-          '• /id — Shaxsiy Telegram ID · /admin — Majburiy kanallar boshqaruvi',
+          '• /kalkulyator <ifoda> · /gpa <ballar> · /stikerlar',
         ].join('\n'),
         sticker: 'owl_genius',
         stickerPath: STICKER_PATHS.owl_genius,
         buttons: [
           [
-            { text: '🧠 Viktorina', callbackData: 'menu_quiz', color: 'violet' },
-            { text: '🎮 O‘yin', callbackData: 'menu_game', color: 'amber' },
+            { text: t.btnQuiz, callbackData: 'menu_quiz', color: 'violet' },
+            { text: t.btnFood, callbackData: 'menu_food', color: 'amber' },
           ],
           [
-            { text: '🦉 Yordamchi Boyqush', callbackData: 'menu_owl', color: 'cyan' },
+            { text: t.btnLanguage, callbackData: 'menu_language', color: 'cyan' },
             { text: 'open', webAppUrl: getAppUrl(), color: 'azure' },
           ],
         ],
@@ -2419,10 +3347,13 @@ export class TelegramBotService {
 
     if (rawText.startsWith('/start')) {
       this.linkStates.delete(chatId);
-      return respond(this.buildStartMenu(fullName));
+      if (!this.hasSelectedLanguage(chatId)) {
+        return respond(this.buildLanguageSelectorPost());
+      }
+      return respond(this.buildStartMenu(fullName, this.getChatLanguage(chatId)));
     }
 
-    return respond(this.buildStartMenu(fullName));
+    return respond(this.buildStartMenu(fullName, this.getChatLanguage(chatId)));
   }
 
   public async handleIncomingUpdate(update: any): Promise<void> {
@@ -2466,7 +3397,11 @@ export class TelegramBotService {
           return;
         }
         this.linkStates.delete(chatId);
-        const menu = this.buildStartMenu(fullName);
+        if (!this.hasSelectedLanguage(chatId)) {
+          await this.dispatchToTelegram(chatId, this.buildLanguageSelectorPost());
+          return;
+        }
+        const menu = this.buildStartMenu(fullName, this.getChatLanguage(chatId));
         await this.dispatchToTelegram(chatId, menu);
         return;
       }
@@ -2476,7 +3411,9 @@ export class TelegramBotService {
         text.startsWith('/admin') ||
         text.startsWith('/kanal_qosh') ||
         text.startsWith('/kanal_ochir') ||
-        text.startsWith('/kanallar');
+        text.startsWith('/kanallar') ||
+        text.startsWith('/til') ||
+        text.startsWith('/language');
 
       if (!isAdminExemptCommand && this.mandatoryChannels.length > 0 && !this.isAdminUser(senderId)) {
         const subCheck = await this.checkUserMandatorySubscriptions(senderId);
@@ -2491,6 +3428,13 @@ export class TelegramBotService {
       if (
         msg.contact?.phone_number ||
         text.startsWith('/profil') ||
+        text.startsWith('/til') ||
+        text.startsWith('/language') ||
+        text.startsWith('/ovqat') ||
+        text.startsWith('/ruletka') ||
+        text.startsWith('/uyqu') ||
+        text.startsWith('/najot') ||
+        text.startsWith('/kapsula') ||
         text.startsWith('/cancel') ||
         text === '❌ Bekor qilish' ||
         text.startsWith('/stikerlar') ||
@@ -2750,7 +3694,65 @@ export class TelegramBotService {
         this.registerChatIdentity(chatId, String(update.callback_query.from.username));
       }
       const data = String(update.callback_query.data || 'menu_main');
-      await this.callTelegram('answerCallbackQuery', { callback_query_id: update.callback_query.id });
+      const userLang = this.getChatLanguage(chatId);
+
+      // Handle live Group/Channel Quiz answers FIRST so we give instant popup feedback via answerCallbackQuery!
+      if (data.startsWith('gquiz_ans:')) {
+        const [, rId, qIdxRaw, optIdxRaw] = data.split(':');
+        const ansRes = this.recordQuizAnswer({
+          roomId: rId,
+          questionIndex: Number(qIdxRaw),
+          optionIndex: Number(optIdxRaw),
+          participantId: fromId,
+          participantName: fullName,
+          participantUsername: update.callback_query.from?.username
+            ? `@${sanitizeText(update.callback_query.from.username, 64)}`
+            : undefined,
+        });
+        const t = getBotStrings(userLang);
+        const toastMsg = !ansRes.ok
+          ? 'Viktorina yakunlangan'
+          : ansRes.alreadyAnswered
+          ? t.quizAlreadyAnswered
+          : ansRes.isCorrect
+          ? t.quizCorrectReply(ansRes.participantScore?.totalScore || 0, ansRes.participantScore?.correct || 0)
+          : t.quizWrongReply(ansRes.correctText || '', ansRes.participantScore?.totalScore || 0);
+        await this.callTelegram('answerCallbackQuery', {
+          callback_query_id: update.callback_query.id,
+          text: toastMsg.slice(0, 190),
+          show_alert: false,
+        }).catch(() => null);
+        return;
+      }
+
+      await this.callTelegram('answerCallbackQuery', { callback_query_id: update.callback_query.id }).catch(() => null);
+
+      if (data === 'menu_language') {
+        await this.dispatchToTelegram(chatId, this.buildLanguageSelectorPost(userLang));
+        return;
+      }
+
+      if (data.startsWith('set_lang:')) {
+        const picked = data.slice('set_lang:'.length);
+        if (isValidBotLang(picked)) {
+          this.setChatLanguage(chatId, picked);
+          this.setChatLanguage(fromId, picked);
+          const loc = getBotStrings(picked);
+          await this.dispatchToTelegram(chatId, {
+            id: `lang_ok_${Date.now()}`,
+            command: '/til',
+            title: loc.langSavedTitle,
+            text: loc.langSavedText,
+            sticker: 'welcome',
+            stickerPath: STICKER_PATHS.welcome,
+            buttons: [],
+            sentLive: true,
+            timestamp: new Date().toISOString(),
+          });
+          await this.dispatchToTelegram(chatId, this.buildStartMenu(fullName, picked));
+        }
+        return;
+      }
 
       if (data === 'check_sub') {
         const subCheck = await this.checkUserMandatorySubscriptions(fromId);
@@ -2759,7 +3761,11 @@ export class TelegramBotService {
           await this.dispatchToTelegram(chatId, gate.post, gate.telegramExtraMarkup);
           return;
         }
-        await this.dispatchToTelegram(chatId, this.buildStartMenu(fullName));
+        if (!this.hasSelectedLanguage(chatId)) {
+          await this.dispatchToTelegram(chatId, this.buildLanguageSelectorPost());
+          return;
+        }
+        await this.dispatchToTelegram(chatId, this.buildStartMenu(fullName, this.getChatLanguage(chatId)));
         return;
       }
 
@@ -2845,8 +3851,113 @@ export class TelegramBotService {
         return;
       }
 
+      if (data === 'menu_food') {
+        await this.dispatchToTelegram(chatId, this.buildFoodMenuPost(userLang));
+        return;
+      }
+
+      if (data.startsWith('food_pick:')) {
+        const fKey = data.slice('food_pick:'.length);
+        const recipes: Record<string, { title: string; text: string }> = {
+          osh: {
+            title: '🍚 Talaba Tushlik Osh (12,000 so‘m · 25 daq)',
+            text: 'Masalliqlar: 200g guruch, 1 dona sabzi, 1 piyoz, 100g go‘sht yoki tovuq, ozgina no‘xat va zira.\n1. Piyoz va sabzini qovuring.\n2. Suv solib 10 daqiqa qaynating.\n3. Guruchni solib past olovda 12 daq damlang!',
+          },
+          makaron: {
+            title: '🍝 Tuxumli Makaron & Pishloq (8,500 so‘m · 12 daq)',
+            text: 'Masalliqlar: 200g makaron, 2 dona tuxum, 30g pishloq, tuz/murch.\n1. Makaronni 8 daqiqa qaynating.\n2. Skovorodkada tuxumni aralashtirib pishloq seping.\n3. Ko‘kat bilan darhol torting!',
+          },
+          lavash: {
+            title: '🌯 Uy Sharoitida Talaba Lavash (14,000 so‘m · 15 daq)',
+            text: 'Masalliqlar: 1 lavash xamiri, 150g tovuq filesi, pomidor, bodring, sous.\n1. Tovuqni 7 daqiqa qovuring.\n2. Sabzavotlar bilan o‘rab skovorodkada qizartiring!',
+          },
+          ovsiyanka: {
+            title: '🥣 Nonushta Ovsiyanka & Banan (7,000 so‘m · 7 daq)',
+            text: 'Masalliqlar: 80g suli yormasi, sut yoki suv, 1 banan, 1 qoshiq asal.\n1. Sulini 5 daqiqa qaynating.\n2. Banan va asal bilan imtihon oldi miya quvvatini oling!',
+          },
+        };
+        const r = recipes[fKey] || recipes.osh;
+        await this.dispatchToTelegram(chatId, {
+          id: `food_rec_${Date.now()}`,
+          command: '/ovqat',
+          title: r.title,
+          text: r.text,
+          sticker: 'coffee',
+          stickerPath: STICKER_PATHS.coffee,
+          buttons: [[{ text: 'open · Animatsiyali Pishirish', webAppUrl: getAppUrl(), color: 'azure' }]],
+          sentLive: true,
+          timestamp: new Date().toISOString(),
+        });
+        return;
+      }
+
+      if (data === 'menu_wheel') {
+        await this.dispatchToTelegram(chatId, this.buildWheelPost('', userLang));
+        return;
+      }
+
+      if (data === 'menu_sleep') {
+        await this.dispatchToTelegram(chatId, this.buildSleepCyclesPost('08:30', userLang));
+        return;
+      }
+
+      if (data === 'menu_panic') {
+        await this.dispatchToTelegram(chatId, this.buildExamPanicPost('', userLang));
+        return;
+      }
+
       if (data === 'menu_quiz') {
-        await this.dispatchToTelegram(chatId, this.buildQuizPost());
+        await this.dispatchToTelegram(chatId, this.buildQuizConstructorPost(chatId, userLang));
+        return;
+      }
+
+      if (data.startsWith('quiz_cfg_type:')) {
+        const qt = data.slice('quiz_cfg_type:'.length) as QuizQuestionType;
+        const cur = this.quizDraftConfig.get(chatId) || { questionType: 'mixed', limit: 5, seconds: 15 };
+        this.quizDraftConfig.set(chatId, { ...cur, questionType: qt });
+        await this.dispatchToTelegram(chatId, this.buildQuizConstructorPost(chatId, userLang));
+        return;
+      }
+
+      if (data.startsWith('quiz_cfg_limit:')) {
+        const lim = Math.max(1, Math.min(30, Number(data.slice('quiz_cfg_limit:'.length)) || 5));
+        const cur = this.quizDraftConfig.get(chatId) || { questionType: 'mixed', limit: 5, seconds: 15 };
+        this.quizDraftConfig.set(chatId, { ...cur, limit: lim });
+        await this.dispatchToTelegram(chatId, this.buildQuizConstructorPost(chatId, userLang));
+        return;
+      }
+
+      if (data.startsWith('quiz_cfg_sec:')) {
+        const sec = Math.max(8, Math.min(60, Number(data.slice('quiz_cfg_sec:'.length)) || 15));
+        const cur = this.quizDraftConfig.get(chatId) || { questionType: 'mixed', limit: 5, seconds: 15 };
+        this.quizDraftConfig.set(chatId, { ...cur, seconds: sec });
+        await this.dispatchToTelegram(chatId, this.buildQuizConstructorPost(chatId, userLang));
+        return;
+      }
+
+      if (data.startsWith('quiz_launch_here:')) {
+        const [, qtRaw, limRaw, secRaw] = data.split(':');
+        await this.createAndStartQuizRoom({
+          title: 'open Viktorina Bellashuvi',
+          hostName: fullName,
+          targetChatId: chatId,
+          questionType: (qtRaw as QuizQuestionType) || 'mixed',
+          questionLimit: Number(limRaw) || 5,
+          secondsPerQuestion: Number(secRaw) || 15,
+          lang: userLang,
+        });
+        return;
+      }
+
+      if (data.startsWith('gquiz_next:')) {
+        const rId = data.slice('gquiz_next:'.length);
+        await this.advanceOrFinishQuizRoom(rId, userLang);
+        return;
+      }
+
+      if (data.startsWith('gquiz_finish:')) {
+        const rId = data.slice('gquiz_finish:'.length);
+        await this.finishQuizRoomAndBroadcast(rId, userLang);
         return;
       }
 

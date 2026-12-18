@@ -272,7 +272,7 @@ export const ScheduleSection: React.FC<ScheduleSectionProps> = ({
   return (
     <section className="space-y-5">
       {/* Permanent Top Header + Rasm / Fayl / PDF Aqlli Panel */}
-      <div className="liquid-glass rounded-3xl p-4 sm:p-5 space-y-4">
+      <div id="jadval-import-panel" className="liquid-glass rounded-3xl p-4 sm:p-5 space-y-4 scroll-mt-28">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
             <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 dark:text-blue-300">
@@ -454,7 +454,7 @@ export const ScheduleSection: React.FC<ScheduleSectionProps> = ({
       </div>
 
       {/* Horizontal Day Selector + Day Action Row */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div id="jadval-kunlik-panel" className="flex flex-wrap items-center justify-between gap-3 scroll-mt-28">
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
           {DAYS_OF_WEEK.map((day) => {
             const active = day === selectedDay;

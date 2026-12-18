@@ -301,6 +301,19 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
   const [sendingBanner, setSendingBanner] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [copiedField, setCopiedField] = useState<string | null>(null);
+  const [botLang, setBotLang] = useState<string>('uz');
+  const BOT_LANGUAGE_OPTIONS = [
+    { code: 'uz', flag: '🇺🇿', label: 'O‘zbekcha' },
+    { code: 'ru', flag: '🇷🇺', label: 'Русский' },
+    { code: 'en', flag: '🇬🇧', label: 'English' },
+    { code: 'tr', flag: '🇹🇷', label: 'Türkçe' },
+    { code: 'kk', flag: '🇰🇿', label: 'Қазақша' },
+    { code: 'ky', flag: '🇰🇬', label: 'Кыргызча' },
+    { code: 'tg', flag: '🇹🇯', label: 'Тоҷикӣ' },
+    { code: 'ar', flag: '🇸🇦', label: 'العربية' },
+    { code: 'de', flag: '🇩🇪', label: 'Deutsch' },
+    { code: 'ko', flag: '🇰🇷', label: '한국어' },
+  ] as const;
   const [avatarError, setAvatarError] = useState(false);
   const [bannerError, setBannerError] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -410,6 +423,7 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
       const res = await safePostJson<any>('/api/bot/message', {
         text,
         studentName,
+        lang: botLang,
         chatId: telegramChatId.trim() || undefined,
         sessionChatKey: telegramSession?.id || 'studio_web_chat',
       });
@@ -452,6 +466,65 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
     }
   };
 
+  const sendCallbackToServerBot = async (callbackData: string) => {
+    setBotView('chat');
+    setLoading(true);
+    try {
+      const res = await safePostJson<any>('/api/bot/message', {
+        callbackData,
+        studentName,
+        lang: botLang,
+        chatId: telegramChatId.trim() || undefined,
+        sessionChatKey: telegramSession?.id || 'studio_web_chat',
+      });
+      if (res.ok && res.data?.post) {
+        if (res.data.lang) setBotLang(res.data.lang);
+        onAppendMessage({
+          id: res.data.post.id,
+          sender: 'bot',
+          command: res.data.post.command,
+          title: res.data.post.title,
+          text: res.data.post.text,
+          stickerPath: res.data.post.stickerPath || STICKER_WELCOME_IMAGE,
+          buttons: res.data.post.buttons,
+          sentLive: res.data.post.sentLive,
+          timestamp: nowTime(),
+        });
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSelectLanguage = async (langCode: string) => {
+    setBotLang(langCode);
+    setBotView('chat');
+    setLoading(true);
+    try {
+      const res = await safePostJson<any>('/api/bot/language', {
+        lang: langCode,
+        studentName,
+        chatId: telegramChatId.trim() || undefined,
+        sessionChatKey: telegramSession?.id || 'studio_web_chat',
+      });
+      if (res.ok && res.data?.post) {
+        onAppendMessage({
+          id: res.data.post.id,
+          sender: 'bot',
+          command: '/til',
+          title: res.data.post.title,
+          text: res.data.post.text,
+          stickerPath: res.data.post.stickerPath || STICKER_WELCOME_IMAGE,
+          buttons: res.data.post.buttons,
+          sentLive: res.data.post.sentLive,
+          timestamp: nowTime(),
+        });
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const triggerCommand = async (rawCmd: string) => {
     const cmd = rawCmd.trim();
     if (!cmd) return;
@@ -487,6 +560,7 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
         const res = await safePostJson<any>('/api/bot/start', {
           studentName,
           chatId: telegramChatId.trim() || undefined,
+          sessionChatKey: telegramSession?.id || 'studio_web_chat',
         });
         if (res.ok && res.data?.post) {
           onAppendMessage({
@@ -530,6 +604,13 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
 
     // Route real server bot commands, utility commands, phone numbers, codes, or 2FA passwords to server bot conversation!
     const isDirectBotFlow =
+      cmd.startsWith('/til') ||
+      cmd.startsWith('/language') ||
+      cmd.startsWith('/ovqat') ||
+      cmd.startsWith('/ruletka') ||
+      cmd.startsWith('/uyqu') ||
+      cmd.startsWith('/najot') ||
+      cmd.startsWith('/kapsula') ||
       cmd.startsWith('/profil') ||
       cmd.startsWith('/stikerlar') ||
       cmd.startsWith('/boyqush') ||
@@ -581,6 +662,25 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
   };
 
   const handleMenuCallback = (callbackData: string) => {
+    if (callbackData.startsWith('set_lang:')) {
+      const picked = callbackData.slice('set_lang:'.length);
+      void handleSelectLanguage(picked);
+      return;
+    }
+    if (
+      callbackData === 'menu_language' ||
+      callbackData === 'menu_food' ||
+      callbackData.startsWith('food_pick:') ||
+      callbackData === 'menu_wheel' ||
+      callbackData === 'menu_sleep' ||
+      callbackData === 'menu_panic' ||
+      callbackData.startsWith('quiz_cfg_') ||
+      callbackData.startsWith('quiz_launch_here:') ||
+      callbackData.startsWith('gquiz_')
+    ) {
+      void sendCallbackToServerBot(callbackData);
+      return;
+    }
     if (callbackData === 'menu_security') {
       setBotView('security');
       return;
@@ -1317,9 +1417,30 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
           </div>
         </div>
 
-        {/* VIEW 1: Chat Stream (/start, Stickers, Sender Guard & Colorful Inline Menu) */}
+        {/* VIEW 1: Chat Stream (/start, 10 Languages, Quiz, Food, Stickers, Sender Guard) */}
         {botView === 'chat' && (
           <>
+            {/* Compact 10-Language Quick Switcher */}
+            <div className="px-4 py-2 border-b border-slate-200/50 dark:border-white/10 flex items-center gap-1.5 overflow-x-auto bg-white/35 dark:bg-slate-900/35">
+              <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 shrink-0 mr-1">
+                Til (10):
+              </span>
+              {BOT_LANGUAGE_OPTIONS.map((l) => (
+                <button
+                  key={l.code}
+                  type="button"
+                  onClick={() => void handleSelectLanguage(l.code)}
+                  className={`px-2.5 py-1 rounded-xl text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-all ${
+                    botLang === l.code
+                      ? 'bg-blue-600 text-white shadow-sm'
+                      : 'bg-white/75 dark:bg-slate-800/75 text-slate-700 dark:text-slate-200 hover:bg-white'
+                  }`}
+                >
+                  {l.flag} {l.label}
+                </button>
+              ))}
+            </div>
+
             <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
               {messages.map((msg) => {
                 const mediaSrc = msg.mediaPreview?.mediaUrl || msg.mediaPreview?.dataUrl || '';
@@ -1473,18 +1594,20 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
                 {(
                   [
                     ['/start', 'azure'],
+                    ['/til', 'cyan'],
                     ['/viktorina', 'violet'],
+                    ['/ovqat', 'amber'],
+                    ['/ruletka', 'emerald'],
+                    ['/uyqu', 'cyan'],
+                    ['/najot', 'rose'],
+                    ['/kapsula 10 Olgga', 'violet'],
                     ['/oyin', 'amber'],
                     ['/flashcard', 'cyan'],
                     ['/kunlik_reja', 'emerald'],
                     ['/motivatsiya', 'rose'],
                     ['/profil', 'emerald'],
-                    ['/nazorat_holati', 'emerald'],
-                    ['/eslatma 10 Dars', 'amber'],
-                    ['/fokus 25', 'cyan'],
                     ['/boyqush', 'cyan'],
                     ['/stikerlar', 'violet'],
-                    ['/id', 'azure'],
                     ['/admin', 'amber'],
                     ['/xavfsizlik', 'rose'],
                     ['/yordam', 'azure'],
@@ -2117,7 +2240,7 @@ export const TelegramBotStudio: React.FC<TelegramBotStudioProps> = ({
 
             {botStatus.isPrivateDevUrl && (
               <div className="rounded-2xl border border-amber-400/60 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-100 leading-relaxed">
-                Hozirgi <span className="font-mono">ais-dev-*</span> havolasi faqat shaxsiy test muhitida ishlaydi — Telegram ichidan ochilganda Google kirish oynasi chiqmasligi uchun ilovani <strong>Share / Deploy</strong> qiling yoki ommaviy HTTPS havolani kiriting.
+                Hozirgi <span className="font-mono">ais-dev-* / ais-pre-*</span> havolasi faqat yopiq test muhiti uchun — Telegram ichidan Google kirish oynasi va AI Studio belgisiz birdan ochilishi uchun yuqoridagi <strong>Deploy</strong> tugmasi orqali Cloud Run’ga chiqaring yoki ommaviy HTTPS havolani kiriting.
               </div>
             )}
 
