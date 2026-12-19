@@ -435,3 +435,99 @@ export function createSoftRadialTexture(
   tex.needsUpdate = true;
   return tex;
 }
+
+/**
+ * Realistic Raw Meat / Chicken / Sausage Texture with organic fat marbling veins
+ */
+export function createRawMeatTexture(
+  anisotropy: number,
+  kind: 'beef' | 'chicken' | 'sausage' = 'beef'
+): THREE.CanvasTexture {
+  const size = 256;
+  const [canvas, ctx] = createCanvas(size);
+
+  if (kind === 'beef') {
+    const grad = ctx.createLinearGradient(0, 0, size, size);
+    grad.addColorStop(0, '#7f1d1d');
+    grad.addColorStop(0.5, '#991b1b');
+    grad.addColorStop(1, '#6b1414');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+
+    // Fine muscle fiber striations
+    for (let y = 0; y < size; y += 3) {
+      ctx.strokeStyle = y % 6 === 0 ? 'rgba(220, 80, 80, 0.22)' : 'rgba(60, 8, 8, 0.22)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      for (let x = 0; x <= size; x += 24) {
+        ctx.lineTo(x, y + Math.sin(x * 0.04 + y * 0.08) * 3);
+      }
+      ctx.stroke();
+    }
+
+    // Creamy white marbling veins
+    let seed = 101;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return seed / 4294967296;
+    };
+    ctx.strokeStyle = 'rgba(254, 242, 242, 0.72)';
+    for (let v = 0; v < 14; v++) {
+      ctx.lineWidth = 1.4 + rand() * 3.2;
+      ctx.beginPath();
+      let vx = rand() * size;
+      let vy = rand() * size;
+      ctx.moveTo(vx, vy);
+      for (let s = 0; s < 5; s++) {
+        vx += (rand() - 0.35) * 65;
+        vy += (rand() - 0.5) * 48;
+        ctx.quadraticCurveTo(vx - 12, vy + 8, vx, vy);
+      }
+      ctx.stroke();
+    }
+  } else if (kind === 'chicken') {
+    const grad = ctx.createLinearGradient(0, 0, size, size);
+    grad.addColorStop(0, '#fbcfe8');
+    grad.addColorStop(0.5, '#f9b8c0');
+    grad.addColorStop(1, '#f3a6ae');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+    for (let y = 0; y < size; y += 4) {
+      ctx.strokeStyle = y % 8 === 0 ? 'rgba(255,255,255,0.28)' : 'rgba(219, 112, 128, 0.18)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      for (let x = 0; x <= size; x += 28) {
+        ctx.lineTo(x, y + Math.cos(x * 0.03 + y * 0.06) * 2.5);
+      }
+      ctx.stroke();
+    }
+  } else {
+    // Smoked sausage / kolbasa cross-section texture with fat specks
+    ctx.fillStyle = '#c24148';
+    ctx.fillRect(0, 0, size, size);
+    let seed = 313;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return seed / 4294967296;
+    };
+    for (let i = 0; i < 65; i++) {
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(255, 241, 242, 0.65)' : 'rgba(159, 18, 57, 0.32)';
+      ctx.beginPath();
+      ctx.ellipse(
+        rand() * size,
+        rand() * size,
+        3 + rand() * 8,
+        2 + rand() * 5,
+        rand() * Math.PI,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+    }
+  }
+
+  return finalizeColorTexture(canvas, anisotropy);
+}
+

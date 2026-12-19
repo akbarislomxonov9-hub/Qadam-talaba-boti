@@ -2,21 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-
-function detectSoftwareGl(): boolean {
-  try {
-    const canvas = document.createElement('canvas');
-    const gl = canvas.getContext('webgl2');
-    if (!gl) return true;
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-    const gpu = String(gl.getParameter(param));
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-  } catch {
-    return true;
-  }
-}
+import { createSafeWebGLRenderer, disposeSafeWebGLRenderer } from './three/webglUtils';
 
 function createMarbleTexture(anisotropy: number): THREE.CanvasTexture {
   const size = 256;
@@ -53,17 +39,12 @@ export function HeroCampus3D() {
     const container = mountRef.current;
     if (!container) return;
 
-    const isSoftwareGl = detectSoftwareGl();
-    let renderer: THREE.WebGLRenderer;
-    try {
-      renderer = new THREE.WebGLRenderer({
-        antialias: !isSoftwareGl,
-        powerPreference: 'high-performance',
-      });
-    } catch {
+    const safe = createSafeWebGLRenderer();
+    if (!safe) {
       setWebglFailed(true);
       return;
     }
+    const { renderer, isSoftwareGl } = safe;
 
     const w = Math.max(container.clientWidth, 280);
     const h = Math.max(container.clientHeight, 260);
@@ -367,7 +348,7 @@ export function HeroCampus3D() {
       obsidianMat.dispose();
       glassMat.dispose();
       darkEyeMat.dispose();
-      renderer.dispose();
+      disposeSafeWebGLRenderer(renderer);
     };
   }, []);
 
@@ -380,9 +361,7 @@ export function HeroCampus3D() {
           aria-label="open 3D Talaba Ekotizimi Sahnasi"
         />
       ) : (
-        <div className="w-full h-full flex items-center justify-center p-6 text-center text-slate-200 bg-slate-900 text-xs">
-          open 3D Campus Studio
-        </div>
+        <HeroCampus2DFallback />
       )}
 
       {/* Clean Minimal Top-Left & Bottom Typography Overlays (no backdrop-filter over WebGL) */}
@@ -404,5 +383,198 @@ export function HeroCampus3D() {
         </p>
       </div>
     </div>
+  );
+}
+
+function HeroCampus2DFallback() {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    let rafId = 0;
+    let disposed = false;
+    const startTime = performance.now();
+
+    const resize = () => {
+      const parent = canvas.parentElement;
+      if (!parent) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = Math.max(parent.clientWidth, 280);
+      const h = Math.max(parent.clientHeight, 260);
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+    resize();
+    const ro = new ResizeObserver(resize);
+    if (canvas.parentElement) ro.observe(canvas.parentElement);
+
+    const stars = Array.from({ length: 42 }, (_, i) => ({
+      angle: (i * 2.39996) % (Math.PI * 2),
+      dist: 0.22 + ((i * 37) % 100) / 145,
+      size: 1 + (i % 3) * 0.65,
+      phase: i * 0.9,
+    }));
+
+    const nodes = [
+      { label: 'Jadval', color: '#38bdf8' },
+      { label: '24/7 Bot', color: '#34d399' },
+      { label: 'Viktorina', color: '#fbbf24' },
+      { label: 'Oshxona', color: '#fb7185' },
+    ];
+
+    const draw = (now: number) => {
+      if (disposed) return;
+      const t = (now - startTime) * 0.001;
+      const w = canvas.clientWidth || 320;
+      const h = canvas.clientHeight || 320;
+      const cx = w / 2;
+      const cy = h * 0.46;
+      const baseR = Math.min(w, h) * 0.3;
+
+      const bg = ctx.createRadialGradient(cx, cy - baseR * 0.2, 16, cx, cy, Math.max(w, h) * 0.72);
+      bg.addColorStop(0, '#1e293b');
+      bg.addColorStop(0.55, '#0f172a');
+      bg.addColorStop(1, '#060b16');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, w, h);
+
+      // Subtle drifting stars
+      for (const s of stars) {
+        const sx = cx + Math.cos(s.angle + t * 0.08) * s.dist * w * 0.72;
+        const sy = cy + Math.sin(s.angle + t * 0.06) * s.dist * h * 0.62;
+        const alpha = 0.28 + 0.35 * Math.sin(t * 1.6 + s.phase);
+        ctx.fillStyle = `rgba(226, 232, 240, ${alpha.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(sx, sy, s.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Tilted glowing golden orbital rings
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(-0.22);
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.35)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, baseR * 1.18, baseR * 0.42, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.28)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, baseR * 0.9, baseR * 0.32, Math.sin(t * 0.25) * 0.2, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+
+      // Golden owl plinth / pedestal
+      const floatY = Math.sin(t * 1.7) * 6;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.65)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + baseR * 0.46, baseR * 0.56, baseR * 0.16, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Stylized floating golden medallion + owl silhouette
+      ctx.save();
+      ctx.translate(cx, cy - baseR * 0.06 + floatY);
+      const glow = ctx.createRadialGradient(0, 0, 8, 0, 0, baseR * 0.58);
+      glow.addColorStop(0, 'rgba(251, 191, 36, 0.42)');
+      glow.addColorStop(1, 'rgba(251, 191, 36, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, 0, baseR * 0.58, 0, Math.PI * 2);
+      ctx.fill();
+
+      const bodyGrad = ctx.createLinearGradient(-baseR * 0.28, -baseR * 0.34, baseR * 0.28, baseR * 0.34);
+      bodyGrad.addColorStop(0, '#fef08a');
+      bodyGrad.addColorStop(0.5, '#f59e0b');
+      bodyGrad.addColorStop(1, '#b45309');
+      ctx.fillStyle = bodyGrad;
+      ctx.beginPath();
+      ctx.ellipse(0, 8, baseR * 0.28, baseR * 0.34, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Owl ear tufts
+      ctx.beginPath();
+      ctx.moveTo(-baseR * 0.2, -baseR * 0.18);
+      ctx.lineTo(-baseR * 0.24, -baseR * 0.36);
+      ctx.lineTo(-baseR * 0.07, -baseR * 0.24);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(baseR * 0.2, -baseR * 0.18);
+      ctx.lineTo(baseR * 0.24, -baseR * 0.36);
+      ctx.lineTo(baseR * 0.07, -baseR * 0.24);
+      ctx.closePath();
+      ctx.fill();
+
+      // Eyes
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath();
+      ctx.arc(-baseR * 0.1, -baseR * 0.04, baseR * 0.075, 0, Math.PI * 2);
+      ctx.arc(baseR * 0.1, -baseR * 0.04, baseR * 0.075, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(-baseR * 0.1, -baseR * 0.04, baseR * 0.036, 0, Math.PI * 2);
+      ctx.arc(baseR * 0.1, -baseR * 0.04, baseR * 0.036, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Beak
+      ctx.fillStyle = '#fef9c3';
+      ctx.beginPath();
+      ctx.moveTo(0, baseR * 0.02);
+      ctx.lineTo(-baseR * 0.045, baseR * 0.09);
+      ctx.lineTo(baseR * 0.045, baseR * 0.09);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      // Orbiting ecosystem chips
+      nodes.forEach((node, idx) => {
+        const a = t * 0.52 + (idx * Math.PI * 2) / nodes.length;
+        const nx = cx + Math.cos(a) * baseR * 1.12;
+        const ny = cy + Math.sin(a) * baseR * 0.4 - 4;
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+        ctx.strokeStyle = node.color;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.roundRect(nx - 34, ny - 12, 68, 24, 10);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = 'bold 10.5px Plus Jakarta Sans, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(node.label, nx, ny + 0.5);
+      });
+
+      rafId = requestAnimationFrame(draw);
+    };
+
+    rafId = requestAnimationFrame(draw);
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(rafId);
+      ro.disconnect();
+    };
+  }, []);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      className="w-full h-full block"
+      aria-label="open Animatsiyali Campus Sahnasi"
+    />
   );
 }

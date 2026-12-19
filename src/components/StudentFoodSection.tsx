@@ -4,177 +4,42 @@ import {
   Check,
   ChefHat,
   Clock,
+  Droplets,
   Flame,
   RotateCcw,
+  Search,
   ShoppingBag,
+  Sparkles,
   Utensils,
   Wallet,
 } from 'lucide-react';
-import { CookingStudio3D, type CookingCameraPreset } from './CookingStudio3D';
+import {
+  CookingStudio3D,
+  type CookingCameraPreset,
+  type SpiceBurstEvent,
+} from './CookingStudio3D';
+import {
+  KNIFE_OPTIONS,
+  MEAL_CATEGORY_TABS,
+  SPICE_OPTIONS,
+  STUDENT_MEALS,
+  type KnifeType,
+  type MealCategory,
+  type StudentMealRecipe,
+} from '../data/studentMeals';
+import {
+  playChopSound,
+  playSpiceShakeSound,
+  playSplashSound,
+  playWaterPourSound,
+} from '../utils/kitchenAudio';
 import { safeFetchJson } from '../utils/safeFetchJson';
 
-export interface StudentMealRecipe {
-  id: string;
-  key: string;
-  name: string;
-  subtitle: string;
-  priceUzs: number;
-  prepMinutes: number;
-  calories: number;
-  category: 'budget10k' | 'quick15' | 'brain';
-  imageSrc?: string;
-  accentGradient: string;
-  ingredients: Array<{
-    id: string;
-    label: string;
-    emoji: string;
-    color: string;
-    priceUzs: number;
-    choppable?: boolean;
-  }>;
-  steps: string[];
-}
-
-export const STUDENT_MEALS: StudentMealRecipe[] = [
-  {
-    id: 'meal_osh',
-    key: 'osh',
-    name: 'Talaba Tushlik Osh',
-    subtitle: 'Yotoqxona sharoitida to‘yimli minutka palov',
-    priceUzs: 12000,
-    prepMinutes: 25,
-    calories: 590,
-    category: 'brain',
-    imageSrc: '/src/assets/images/food_talaba_osh_1797589113156.jpg',
-    accentGradient: 'from-amber-400/30 via-orange-300/20 to-yellow-200/30',
-    ingredients: [
-      { id: 'oil', label: 'Yog‘ & Piyoz', emoji: '🧅', color: '#f59e0b', priceUzs: 2500, choppable: true },
-      { id: 'carrot', label: 'Sabzi', emoji: '🥕', color: '#ea580c', priceUzs: 2000, choppable: true },
-      { id: 'meat', label: 'Tovuq/Go‘sht', emoji: '🥩', color: '#b45309', priceUzs: 5000, choppable: true },
-      { id: 'rice', label: 'Guruch & Zira', emoji: '🍚', color: '#fef3c7', priceUzs: 2500, choppable: false },
-    ],
-    steps: [
-      'Do‘kondan piyoz, sabzi, go‘sht va guruchni olib, sabzavotlarni 3D taxtada to‘g‘rang.',
-      'Qizigan yog‘da piyoz, sabzi va go‘shtni qovurib cho‘michda aralashtiring.',
-      'Guruch va zirani solib pishiring va tayyor oshni cho‘michda laganga suzing.',
-    ],
-  },
-  {
-    id: 'meal_makaron',
-    key: 'makaron',
-    name: 'Tuxumli Makaron & Pishloq',
-    subtitle: 'Eng arzon va tez tayyor bo‘ladigan kechki ovqat',
-    priceUzs: 8500,
-    prepMinutes: 12,
-    calories: 470,
-    category: 'budget10k',
-    imageSrc: '/src/assets/images/food_tuxum_makaron_1797589112689.jpg',
-    accentGradient: 'from-yellow-300/30 via-amber-200/25 to-emerald-200/20',
-    ingredients: [
-      { id: 'pasta', label: 'Makaron', emoji: '🍝', color: '#fbbf24', priceUzs: 3000, choppable: false },
-      { id: 'egg', label: '2 ta Tuxum', emoji: '🥚', color: '#fef08a', priceUzs: 2500, choppable: false },
-      { id: 'cheese', label: 'Pishloq', emoji: '🧀', color: '#f59e0b', priceUzs: 2000, choppable: true },
-      { id: 'herbs', label: 'Ko‘kat & Tuz', emoji: '🌿', color: '#22c55e', priceUzs: 1000, choppable: true },
-    ],
-    steps: [
-      'Do‘kondan makaron, tuxum, pishloq va ko‘kat olib, ko‘katlarni taxtada to‘g‘rang.',
-      'Makaronni qozonda qaynatib, tuxumni qovuring va cho‘mich bilan aralashtiring.',
-      'Pishloq va ko‘kat sepib, laganga cho‘michda torting.',
-    ],
-  },
-  {
-    id: 'meal_lavash',
-    key: 'lavash',
-    name: 'Uy Sharoitida Talaba Lavash',
-    subtitle: 'Haqiqiy 3D pomidor, bodring va tovuqli mazali lavash',
-    priceUzs: 14000,
-    prepMinutes: 15,
-    calories: 520,
-    category: 'quick15',
-    imageSrc: '/src/assets/images/food_talaba_lavash_1797589115055.jpg',
-    accentGradient: 'from-emerald-300/25 via-lime-200/20 to-amber-200/25',
-    ingredients: [
-      { id: 'chicken', label: 'Tovuq filesi', emoji: '🍗', color: '#d97706', priceUzs: 5000, choppable: true },
-      { id: 'tomato', label: 'Pomidor', emoji: '🍅', color: '#ef4444', priceUzs: 3000, choppable: true },
-      { id: 'cucumber', label: 'Bodring', emoji: '🥒', color: '#16a34a', priceUzs: 2000, choppable: true },
-      { id: 'lavash', label: 'Lavash & Sous', emoji: '🌯', color: '#fde68a', priceUzs: 4000, choppable: false },
-    ],
-    steps: [
-      'Do‘kondan pomidor, bodring, tovuq va lavash olib, taxtada pichoq bilan to‘g‘rang.',
-      'Tovuq bo‘laklarini ziravor bilan qizartirib, sabzavotlar bilan aralashtiring.',
-      'Lavashga o‘rab qizdiring va laganga tortib bering.',
-    ],
-  },
-  {
-    id: 'meal_ovsiyanka',
-    key: 'ovsiyanka',
-    name: 'Nonushta Ovsiyanka & Banan',
-    subtitle: 'Imtihon oldi miya quvvati uchun 7 daqiqalik nonushta',
-    priceUzs: 7000,
-    prepMinutes: 7,
-    calories: 360,
-    category: 'budget10k',
-    imageSrc: '/src/assets/images/food_nonushta_ovsiyanka_1797589114139.jpg',
-    accentGradient: 'from-sky-300/25 via-amber-200/20 to-orange-200/25',
-    ingredients: [
-      { id: 'oats', label: 'Suli yormasi', emoji: '🥣', color: '#f3e8d2', priceUzs: 2000, choppable: false },
-      { id: 'milk', label: 'Sut / Suv', emoji: '🥛', color: '#f8fafc', priceUzs: 1500, choppable: false },
-      { id: 'banana', label: 'Banan', emoji: '🍌', color: '#facc15', priceUzs: 2000, choppable: true },
-      { id: 'honey', label: 'Asal', emoji: '🍯', color: '#d97706', priceUzs: 1500, choppable: false },
-    ],
-    steps: [
-      'Do‘kondan suli, sut, banan va asal oling; bananni taxtada parrak qilib to‘g‘rang.',
-      'Qozonda sut va sulini past olovda quyulguncha cho‘michda aralashtiring.',
-      'Banan bo‘laklari va asal bilan laganga suzing.',
-    ],
-  },
-  {
-    id: 'meal_grechka',
-    key: 'grechka',
-    name: 'Grechka & Tovuq Qovurma',
-    subtitle: 'Kechgacha to‘q tutadigan oqsilga boy talaba taomi',
-    priceUzs: 10000,
-    prepMinutes: 15,
-    calories: 490,
-    category: 'budget10k',
-    accentGradient: 'from-amber-500/25 via-orange-300/20 to-emerald-300/20',
-    ingredients: [
-      { id: 'buckwheat', label: 'Grechka', emoji: '🌾', color: '#92400e', priceUzs: 3000, choppable: false },
-      { id: 'onion', label: 'Piyoz', emoji: '🧅', color: '#fbbf24', priceUzs: 1500, choppable: true },
-      { id: 'fillet', label: 'Tovuq', emoji: '🍗', color: '#ea580c', priceUzs: 4000, choppable: true },
-      { id: 'butter', label: 'Sariyog‘', emoji: '🧈', color: '#fde047', priceUzs: 1500, choppable: false },
-    ],
-    steps: [
-      'Do‘kondan grechka, piyoz, tovuq va sariyog‘ olib, piyoz va tovuqni to‘g‘rang.',
-      'Qozonda piyoz va tovuqni qovurib, grechkani solib cho‘michda aralashtiring.',
-      'Sariyog‘ qo‘shib pishgach laganga cho‘michda torting.',
-    ],
-  },
-  {
-    id: 'meal_shorva',
-    key: 'shorva',
-    name: 'Qatiqli Kartoshka Sho‘rva',
-    subtitle: 'Sovuq kunlarda tez isiydigan yengil sho‘rva',
-    priceUzs: 8000,
-    prepMinutes: 15,
-    calories: 340,
-    category: 'quick15',
-    accentGradient: 'from-emerald-400/25 via-teal-300/20 to-sky-200/20',
-    ingredients: [
-      { id: 'potato', label: '2 ta Kartoshka', emoji: '🥔', color: '#d6b27e', priceUzs: 2500, choppable: true },
-      { id: 'carrot2', label: 'Sabzi & Piyoz', emoji: '🥕', color: '#f97316', priceUzs: 2000, choppable: true },
-      { id: 'greens', label: 'Rayhon & Ko‘kat', emoji: '🌿', color: '#16a34a', priceUzs: 1500, choppable: true },
-      { id: 'yogurt', label: 'Qatiq', emoji: '🥛', color: '#f1f5f9', priceUzs: 2000, choppable: false },
-    ],
-    steps: [
-      'Do‘kondan kartoshka, sabzi, rayhon va qatiq olib, taxtada kubik qilib to‘g‘rang.',
-      'Qozonda barcha sabzavotlarni tuzli suvda qaynatib cho‘michda aralashtiring.',
-      'Issiq sho‘rvani cho‘mich bilan laganga suzib qatiq va ko‘kat qo‘shing.',
-    ],
-  },
-];
+export { STUDENT_MEALS, type StudentMealRecipe };
 
 type HeatLevel = 0 | 1 | 2 | 3;
+
+const MAX_CHOP_STAGES = 5;
 
 interface StudentFoodSectionProps {
   telegramChatId: string;
@@ -187,24 +52,39 @@ export function StudentFoodSection({
   onEarnXp,
   onRecipeSentToBot,
 }: StudentFoodSectionProps) {
-  const [filter, setFilter] = useState<'all' | 'budget10k' | 'quick15' | 'brain'>('all');
-  const [budgetInput, setBudgetInput] = useState<string>('25000');
-  const [selectedMeal, setSelectedMeal] = useState<StudentMealRecipe>(STUDENT_MEALS[2]); // Start on Lavash so user immediately sees 3D Tomato or switch anytime!
+  const initialMeal =
+    STUDENT_MEALS.find((m) => m.ingredients.some((i) => i.id === 'tomato')) || STUDENT_MEALS[0];
+  const initialBoardIng =
+    initialMeal.ingredients.find((i) => i.id === 'tomato') ||
+    initialMeal.ingredients.find((i) => i.choppable) ||
+    initialMeal.ingredients[0];
+
+  const [filter, setFilter] = useState<'all' | MealCategory>('all');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [budgetInput, setBudgetInput] = useState<string>('30000');
+  const [selectedMeal, setSelectedMeal] = useState<StudentMealRecipe>(initialMeal);
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
 
-  // Full 3D Store -> Chop -> Cook -> Cho'mich Serve State
-  const [boughtIngredients, setBoughtIngredients] = useState<string[]>([
-    STUDENT_MEALS[2].ingredients[1].id, // Pre-stock fresh tomato on cutting board so 3D Tomato is immediately visible!
-  ]);
+  // Full interactive kitchen pipeline state
+  const [boughtIngredients, setBoughtIngredients] = useState<string[]>([initialBoardIng.id]);
   const [choppedIngredients, setChoppedIngredients] = useState<string[]>([]);
   const [addedIngredients, setAddedIngredients] = useState<string[]>([]);
-  const [activeBoardIngId, setActiveBoardIngId] = useState<string | null>(
-    STUDENT_MEALS[2].ingredients[1].id
-  );
+  const [activeBoardIngId, setActiveBoardIngId] = useState<string | null>(initialBoardIng.id);
+  const [boardChopStage, setBoardChopStage] = useState<number>(0);
+  const [activeKnife, setActiveKnife] = useState<KnifeType>(initialMeal.recommendedKnife);
+  const [waterLevel, setWaterLevel] = useState<number>(15);
+  const [pitcherWaterLevel, setPitcherWaterLevel] = useState<number>(0);
+  const [pitcherPourTrigger, setPitcherPourTrigger] = useState<number>(0);
+  const [faucetOn, setFaucetOn] = useState<boolean>(false);
+  const [addedSpices, setAddedSpices] = useState<string[]>([]);
+  const [spiceBurst, setSpiceBurst] = useState<SpiceBurstEvent | null>(null);
+  const [mixProgress, setMixProgress] = useState<number>(0);
   const [heatLevel, setHeatLevel] = useState<HeatLevel>(2);
   const [cookingProgress, setCookingProgress] = useState<number>(0);
   const [stirCount, setStirCount] = useState<number>(0);
   const [chopCount, setChopCount] = useState<number>(0);
+  const [servingsCount, setServingsCount] = useState<number>(0);
+  const [serveTriggerCount, setServeTriggerCount] = useState<number>(0);
   const [servedDishName, setServedDishName] = useState<string | null>(null);
   const [sendingRecipe, setSendingRecipe] = useState<boolean>(false);
   const [studioNotice, setStudioNotice] = useState<string | null>(null);
@@ -227,24 +107,52 @@ export function StudentFoodSection({
   const selectMealForStudio = (meal: StudentMealRecipe) => {
     setSelectedMeal(meal);
     const firstChoppable = meal.ingredients.find((i) => i.choppable) || meal.ingredients[0];
-    const autoStock = remainingBudgetUzs >= firstChoppable.priceUzs || dailyBudget >= firstChoppable.priceUzs;
+    const autoStock = dailyBudget >= firstChoppable.priceUzs;
     setBoughtIngredients(autoStock ? [firstChoppable.id] : []);
     setActiveBoardIngId(autoStock ? firstChoppable.id : null);
+    setBoardChopStage(0);
+    setActiveKnife(meal.recommendedKnife);
+    setWaterLevel(0);
+    setPitcherWaterLevel(0);
+    setFaucetOn(false);
+    setAddedSpices([]);
+    setMixProgress(0);
     setChoppedIngredients([]);
     setAddedIngredients([]);
     setCookingProgress(0);
     setStirCount(0);
+    setServingsCount(0);
     setServedDishName(null);
     setHeatLevel(2);
-    setStudioNotice(null);
+    setStudioNotice(
+      `${meal.name} tanlandi — tavsiya etilgan pichoq: ${
+        KNIFE_OPTIONS.find((k) => k.id === meal.recommendedKnife)?.label
+      }, suv: ~${meal.waterRecommended}%.`
+    );
     setCameraJump({ preset: 'hero', nonce: Date.now() });
   };
+
+  // Auto-fill glass water pitcher at the separate sink while faucet is running
+  useEffect(() => {
+    if (!faucetOn) return;
+    const id = setInterval(() => {
+      setPitcherWaterLevel((prev) => {
+        if (prev >= 100) {
+          setFaucetOn(false);
+          setStudioNotice('Suv idishi to‘ldi (100%) — endi idishni olib qozonga quying!');
+          return 100;
+        }
+        return Math.min(100, prev + 6);
+      });
+    }, 150);
+    return () => clearInterval(id);
+  }, [faucetOn]);
 
   // Real-time cooking progress when ingredients are in pot & burner is on
   useEffect(() => {
     if (heatLevel === 0 || addedIngredients.length === 0 || cookingProgress >= 100) return;
     const ratePerTick =
-      heatLevel * 1.55 * (addedIngredients.length / selectedMeal.ingredients.length);
+      heatLevel * 1.45 * (addedIngredients.length / selectedMeal.ingredients.length);
     const id = setInterval(() => {
       setCookingProgress((prev) => {
         if (prev >= 100) return 100;
@@ -259,22 +167,27 @@ export function StudentFoodSection({
     if (!ing) return false;
     if (boughtIngredients.includes(ingId)) {
       setActiveBoardIngId(ingId);
+      setBoardChopStage(choppedIngredients.includes(ingId) ? MAX_CHOP_STAGES : 0);
       return true;
     }
     if (remainingBudgetUzs < ing.priceUzs) {
       setStudioNotice(
-        `Byudjet yetarli emas: ${ing.label} (${ing.priceUzs.toLocaleString('uz-UZ')} so‘m) uchun yuqoridan byudjetingizni oshiring.`
+        `Byudjet yetarli emas: ${ing.label} (${ing.priceUzs.toLocaleString('uz-UZ')} so‘m) uchun byudjetingizni oshiring.`
       );
       return false;
     }
-    setStudioNotice(`${ing.emoji} ${ing.label} 3D Do‘kondan olindi (−${ing.priceUzs.toLocaleString('uz-UZ')} so‘m)!`);
+    setStudioNotice(
+      `${ing.emoji} ${ing.label} 3D Do‘kondan olindi (−${ing.priceUzs.toLocaleString('uz-UZ')} so‘m)!`
+    );
     setBoughtIngredients((p) => [...p, ingId]);
     setActiveBoardIngId(ingId);
+    setBoardChopStage(0);
     setServedDishName(null);
     setCameraJump({ preset: ing.choppable ? 'chop' : 'hero', nonce: Date.now() });
     return true;
   };
 
+  // Progressive slice-by-slice chopping using selected knife's chopPower
   const chopActiveOrTargetIngredient = (ingId?: string) => {
     const targetId =
       ingId ||
@@ -284,30 +197,59 @@ export function StudentFoodSection({
         return meta?.choppable && !choppedIngredients.includes(id);
       });
     if (!targetId) {
-      setStudioNotice('Avval 3D Do‘kondan to‘g‘raladigan masalliq oling (masalan Pomidor yoki Sabzi).');
+      setStudioNotice('Avval Do‘kondan to‘g‘raladigan masalliq oling (pomidor, go‘sht, sabzi).');
       return;
     }
     const meta = selectedMeal.ingredients.find((i) => i.id === targetId);
+    const knifeSpec = KNIFE_OPTIONS.find((k) => k.id === activeKnife) || KNIFE_OPTIONS[0];
+
+    playChopSound(activeKnife, Boolean(meta?.isMeat));
     setActiveBoardIngId(targetId);
     setChopCount((c) => c + 1);
-    if (!choppedIngredients.includes(targetId)) {
-      setChoppedIngredients((p) => [...p, targetId]);
-      setStudioNotice(`🔪 ${meta?.emoji || ''} ${meta?.label || 'Masalliq'} 3D taxtada mayda to‘g‘raldi! Endi qozonga soling.`);
+
+    const baseStage = targetId === activeBoardIngId ? boardChopStage : 0;
+    const nextStage = Math.min(MAX_CHOP_STAGES, baseStage + knifeSpec.chopPower);
+    setBoardChopStage(nextStage);
+
+    if (nextStage >= MAX_CHOP_STAGES) {
+      if (!choppedIngredients.includes(targetId)) {
+        setChoppedIngredients((p) => [...p, targetId]);
+      }
+      setStudioNotice(
+        `${meta?.emoji || ''} ${meta?.label || 'Masalliq'} ${knifeSpec.label} bilan to‘liq to‘g‘raldi (${MAX_CHOP_STAGES}/${MAX_CHOP_STAGES})! Taxtadan o‘ngga torting yoki "Qozonga solish"ni bosing.`
+      );
+    } else {
+      setStudioNotice(
+        `${knifeSpec.label}: ${meta?.label || 'Masalliq'} kesilmoqda (${nextStage}/${MAX_CHOP_STAGES}).`
+      );
     }
   };
 
   const dropIngredientInPot = (ingId: string) => {
+    const ing = selectedMeal.ingredients.find((i) => i.id === ingId);
+    playSplashSound();
     setServedDishName(null);
     setAddedIngredients((prev) => (prev.includes(ingId) ? prev : [...prev, ingId]));
-    setCookingProgress((p) => Math.min(100, p + 12));
+    setCookingProgress((p) => Math.min(100, p + 14));
     if (activeBoardIngId === ingId) {
-      const nextOnBoard = boughtIngredients.find((b) => b !== ingId && !addedIngredients.includes(b));
+      const nextOnBoard = boughtIngredients.find(
+        (b) => b !== ingId && !addedIngredients.includes(b)
+      );
       setActiveBoardIngId(nextOnBoard || null);
+      setBoardChopStage(
+        nextOnBoard && choppedIngredients.includes(nextOnBoard) ? MAX_CHOP_STAGES : 0
+      );
     }
+    setStudioNotice(`${ing?.emoji || ''} ${ing?.label || 'Masalliq'} qozonga tashlandi!`);
     setCameraJump({ preset: 'hero', nonce: Date.now() });
   };
 
-  // Smart pipeline click per ingredient: Buy -> Chop -> Add to Pot
+  const handleDropBoardToPot = () => {
+    if (!activeBoardIngId) return;
+    dropIngredientInPot(activeBoardIngId);
+  };
+
+  // Smart pipeline click per ingredient: Buy -> Slice -> Add to Pot
   const handleIngredientAction = (ingId: string) => {
     const ing = selectedMeal.ingredients.find((i) => i.id === ingId);
     if (!ing) return;
@@ -326,7 +268,6 @@ export function StudentFoodSection({
     dropIngredientInPot(ingId);
   };
 
-  // Quick 3D Market Raycast click (buys matching ingredient or next unbought item in current recipe)
   const handleQuickMarketBuy = (clickedMarketId: string) => {
     const exact = selectedMeal.ingredients.find((i) => i.id === clickedMarketId);
     if (exact && !boughtIngredients.includes(exact.id)) {
@@ -341,7 +282,6 @@ export function StudentFoodSection({
     }
   };
 
-  // Buy all remaining ingredients for selected meal
   const handleBuyAllFromStore = () => {
     const unbought = selectedMeal.ingredients.filter((i) => !boughtIngredients.includes(i.id));
     if (unbought.length === 0) {
@@ -358,24 +298,74 @@ export function StudentFoodSection({
     setBoughtIngredients(selectedMeal.ingredients.map((i) => i.id));
     const firstChop = unbought.find((i) => i.choppable) || unbought[0];
     setActiveBoardIngId(firstChop.id);
+    setBoardChopStage(0);
     setStudioNotice(
-      `🛒 Barcha ${unbought.length} ta masalliq 3D Do‘kondan olindi (−${neededCost.toLocaleString('uz-UZ')} so‘m)!`
+      `Barcha ${unbought.length} ta masalliq Do‘kondan olindi (−${neededCost.toLocaleString('uz-UZ')} so‘m)!`
     );
     setCameraJump({ preset: 'chop', nonce: Date.now() });
   };
 
-  // Chop all bought items and drop into pot
   const handleChopAndCookAll = () => {
     if (boughtIngredients.length === 0) {
       handleBuyAllFromStore();
       return;
     }
+    playChopSound(activeKnife, true);
     setChopCount((c) => c + 1);
+    setBoardChopStage(MAX_CHOP_STAGES);
     setChoppedIngredients((prev) => Array.from(new Set([...prev, ...boughtIngredients])));
     setAddedIngredients((prev) => Array.from(new Set([...prev, ...boughtIngredients])));
     setCookingProgress((p) => Math.max(p, 52));
+    setWaterLevel((w) => Math.max(w, selectedMeal.waterRecommended));
     setCameraJump({ preset: 'hero', nonce: Date.now() });
-    setStudioNotice('🔪 Masalliqlar to‘g‘raldi va 3D Qozonda pishirilmoqda!');
+    setStudioNotice('Masalliqlar to‘g‘raldi, suv qo‘shildi va qozonda pishirilmoqda!');
+  };
+
+  const handleToggleFaucet = () => {
+    setFaucetOn((prev) => {
+      const next = !prev;
+      if (next) {
+        playWaterPourSound();
+        setCameraJump({ preset: 'plate', nonce: Date.now() });
+      }
+      setStudioNotice(
+        next
+          ? 'Rakovina krani ochildi — alohida suv idishiga suv to‘lmoqda!'
+          : `Kran yopildi (idishda: ${pitcherWaterLevel}% suv).`
+      );
+      return next;
+    });
+  };
+
+  const handlePourPitcherToPot = () => {
+    if (pitcherWaterLevel < 10) {
+      setFaucetOn(true);
+      playWaterPourSound();
+      setCameraJump({ preset: 'plate', nonce: Date.now() });
+      setStudioNotice('Idish bo‘sh — avval rakovina kranidan idishga suv to‘ldiring!');
+      return;
+    }
+    setFaucetOn(false);
+    playWaterPourSound();
+    const amount = Math.max(25, pitcherWaterLevel);
+    setPitcherPourTrigger((c) => c + 1);
+    setPitcherWaterLevel(0);
+    setCameraJump({ preset: 'hero', nonce: Date.now() });
+    setWaterLevel((prev) => {
+      const next = Math.min(100, prev + amount);
+      setStudioNotice(`Suv idishdan olib qozonga quyildi — qozonda ${next}% suv!`);
+      return next;
+    });
+  };
+
+  const handleSprinkleSpice = (spiceId: string) => {
+    const spec = SPICE_OPTIONS.find((s) => s.id === spiceId);
+    if (!spec) return;
+    playSpiceShakeSound();
+    setSpiceBurst({ id: spec.id, color: spec.color, nonce: Date.now() });
+    setAddedSpices((prev) => (prev.includes(spec.id) ? prev : [...prev, spec.id]));
+    setMixProgress((m) => Math.min(100, m + 6));
+    setStudioNotice(`Ziravor sepildi: ${spec.label} (${spec.aroma}).`);
   };
 
   const handleResetStudio = () => {
@@ -383,32 +373,67 @@ export function StudentFoodSection({
     setChoppedIngredients([]);
     setAddedIngredients([]);
     setActiveBoardIngId(null);
+    setBoardChopStage(0);
+    setWaterLevel(0);
+    setPitcherWaterLevel(0);
+    setFaucetOn(false);
+    setAddedSpices([]);
+    setMixProgress(0);
     setCookingProgress(0);
     setStirCount(0);
+    setServingsCount(0);
     setServedDishName(null);
     setStudioNotice('Qozon tozalandi va sarflangan byudjet qaytarildi.');
   };
 
   const handleStirPan = () => {
     setStirCount((c) => c + 1);
+    if (addedIngredients.length > 0 || waterLevel > 0) {
+      setMixProgress((m) => {
+        const next = Math.min(100, m + 18);
+        if (next >= 94 && m < 94) {
+          setStudioNotice(
+            'Ajoyib! Barcha mahsulotlar qozonda to‘liq erib-aralashib, bir xil quyuq massa bo‘ldi!'
+          );
+        } else if (next >= 60 && m < 60) {
+          setStudioNotice('Mahsulotlar markazga yig‘ilib, astalashib aralashmoqda...');
+        }
+        return next;
+      });
+    }
     if (addedIngredients.length > 0 && heatLevel > 0) {
-      setCookingProgress((p) => Math.min(100, p + 15));
+      setCookingProgress((p) => Math.min(100, p + 14));
     }
   };
 
   const handleServeDish = () => {
-    if (cookingProgress < 95) return;
+    if (addedIngredients.length === 0 && cookingProgress < 40) return;
+    playSplashSound();
+    const isFirstServe = servingsCount === 0;
+    setServingsCount((c) => c + 1);
+    setServeTriggerCount((c) => c + 1);
     setServedDishName(selectedMeal.name);
-    setStudioNotice(`🍽️ ${selectedMeal.name} 3D cho‘michda o‘zbekcha laganga suzildi!`);
-    onEarnXp(15, `${selectedMeal.name} 3D laganda tortildi`);
+    setCameraJump({ preset: 'plate', nonce: Date.now() });
+    if (isFirstServe) {
+      setStudioNotice(`${selectedMeal.name} cho‘michda o‘zbekcha laganga suzildi!`);
+      onEarnXp(15, `${selectedMeal.name} 3D laganda tortildi`);
+    } else {
+      setStudioNotice(`${selectedMeal.name} — yana 1 cho‘mich qo‘shildi (${servingsCount + 1} porsiya)!`);
+    }
   };
 
   const handleSendRecipeToTelegram = async () => {
     setSendingRecipe(true);
     const recipeText = [
-      `💰 Narxi: ~${selectedMeal.priceUzs.toLocaleString('uz-UZ')} so‘m · ⏱️ ${selectedMeal.prepMinutes} daq · 🔥 ${selectedMeal.calories} kkal`,
+      `Narxi: ~${selectedMeal.priceUzs.toLocaleString('uz-UZ')} so‘m · ${selectedMeal.prepMinutes} daq · ${selectedMeal.calories} kkal`,
+      `Tavsiya pichoq: ${KNIFE_OPTIONS.find((k) => k.id === selectedMeal.recommendedKnife)?.label}`,
+      `Suv: ~${selectedMeal.waterRecommended}% · Ziravorlar: ${selectedMeal.recommendedSpices
+        .map((id) => SPICE_OPTIONS.find((s) => s.id === id)?.label || id)
+        .join(', ')}`,
       '',
-      `Masalliqlar: ${selectedMeal.ingredients.map((i) => `${i.emoji} ${i.label} (${i.priceUzs.toLocaleString('uz-UZ')} so‘m)`).join(', ')}`,
+      `Masalliqlar: ${selectedMeal.ingredients
+        .map((i) => `${i.emoji} ${i.label} (${i.priceUzs.toLocaleString('uz-UZ')} so‘m)`)
+        .join(', ')}`,
       '',
       ...selectedMeal.steps.map((st, idx) => `${idx + 1}. ${st}`),
     ].join('\n');
@@ -430,10 +455,17 @@ export function StudentFoodSection({
   };
 
   const filteredMeals = useMemo(() => {
-    if (filter === 'all') return STUDENT_MEALS;
-    if (filter === 'quick15') return STUDENT_MEALS.filter((m) => m.prepMinutes <= 15);
-    return STUDENT_MEALS.filter((m) => m.category === filter);
-  }, [filter]);
+    const q = searchQuery.trim().toLowerCase();
+    return STUDENT_MEALS.filter((m) => {
+      if (filter !== 'all' && m.category !== filter) return false;
+      if (!q) return true;
+      return (
+        m.name.toLowerCase().includes(q) ||
+        m.subtitle.toLowerCase().includes(q) ||
+        m.ingredients.some((i) => i.label.toLowerCase().includes(q))
+      );
+    });
+  }, [filter, searchQuery]);
 
   const budgetFitsMeals = useMemo(
     () => STUDENT_MEALS.filter((m) => m.priceUzs <= dailyBudget).length,
@@ -441,6 +473,7 @@ export function StudentFoodSection({
   );
 
   const activeStepIndex = cookingProgress >= 80 ? 2 : addedIngredients.length > 0 ? 1 : 0;
+  const activeBoardMeta = selectedMeal.ingredients.find((i) => i.id === activeBoardIngId);
 
   return (
     <section
@@ -452,10 +485,10 @@ export function StudentFoodSection({
         <div className="max-w-2xl">
           <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center gap-2.5">
             <ChefHat className="w-6 h-6 text-amber-500 shrink-0" />
-            Talaba Ovqat · 3D Do‘kon & Oshxona Studiyasi
+            Talaba Ovqat · 30 ta Taom & 3D Oshxona
           </h2>
           <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
-            Byudjetingizni kiriting, 3D Do‘kondan haqiqiy masalliqlarni (pomidor, sabzi, go‘sht, tuxum) oling, taxtada pichoq bilan to‘g‘rang va cho‘michda suzing.
+            Pichoq tanlang, pomidor va go‘shtni bo‘lakma-bo‘lak to‘g‘rang, qozonga sudrab soling, krandan suv quying, ziravor seping, aralashtirib cho‘michda suzing.
           </p>
         </div>
 
@@ -467,10 +500,10 @@ export function StudentFoodSection({
               className="font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5"
             >
               <Wallet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-              Byudjet kiriting (so‘m):
+              Byudjet (so‘m):
             </label>
             <span className="font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400">
-              {budgetFitsMeals} ta taom mos
+              {budgetFitsMeals}/{STUDENT_MEALS.length} ta taom mos
             </span>
           </div>
 
@@ -503,41 +536,26 @@ export function StudentFoodSection({
 
           <div className="flex items-center justify-between text-[11px] font-mono tabular-nums pt-0.5">
             <span className="text-slate-500 dark:text-slate-400">
-              Sarflandi: <strong className="text-amber-600 dark:text-amber-400">{spentUzs.toLocaleString('uz-UZ')}</strong>
+              Sarflandi:{' '}
+              <strong className="text-amber-600 dark:text-amber-400">
+                {spentUzs.toLocaleString('uz-UZ')}
+              </strong>
             </span>
-            <span className={remainingBudgetUzs >= 0 ? 'text-emerald-600 dark:text-emerald-400 font-bold' : 'text-rose-500 font-bold'}>
+            <span
+              className={
+                remainingBudgetUzs >= 0
+                  ? 'text-emerald-600 dark:text-emerald-400 font-bold'
+                  : 'text-rose-500 font-bold'
+              }
+            >
               Qoldiq: {remainingBudgetUzs.toLocaleString('uz-UZ')} so‘m
             </span>
           </div>
         </div>
       </div>
 
-      {/* Category Filter + Quick Market & Chopping Actions */}
+      {/* Quick Actions */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {(
-            [
-              ['all', 'Barchasi (6)'],
-              ['budget10k', '10 ming so‘mgacha'],
-              ['quick15', '15 daq gacha'],
-              ['brain', 'Imtihon energiyasi'],
-            ] as const
-          ).map(([fId, fLabel]) => (
-            <button
-              key={fId}
-              type="button"
-              onClick={() => setFilter(fId)}
-              className={`min-h-[40px] px-3.5 py-2 rounded-2xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                filter === fId
-                  ? 'liquid-glass-azure text-white'
-                  : 'bg-white/75 dark:bg-slate-900/60 text-slate-700 dark:text-slate-200 border border-slate-200/70 dark:border-white/10 hover:bg-white'
-              }`}
-            >
-              {fLabel}
-            </button>
-          ))}
-        </div>
-
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -545,7 +563,7 @@ export function StudentFoodSection({
             className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
           >
             <ShoppingBag className="w-3.5 h-3.5" />
-            Do‘kondan hamma masalliqni olish
+            Hamma masalliqni olish
           </button>
           <button
             type="button"
@@ -553,7 +571,7 @@ export function StudentFoodSection({
             className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-800 dark:text-amber-300 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
           >
             <Utensils className="w-3.5 h-3.5" />
-            To‘g‘rab Qozonga solish
+            Tez to‘g‘rab qozonga solish
           </button>
           <button
             type="button"
@@ -564,6 +582,10 @@ export function StudentFoodSection({
             Tozalash
           </button>
         </div>
+
+        <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
+          Tanlangan: <strong className="text-slate-900 dark:text-white">{selectedMeal.name}</strong>
+        </span>
       </div>
 
       {studioNotice && (
@@ -579,7 +601,7 @@ export function StudentFoodSection({
         </div>
       )}
 
-      {/* HERO CENTERPIECE: Real Three.js 3D Market + Cutting Board + Qozon Studio */}
+      {/* HERO CENTERPIECE: Real Three.js 3D Kitchen + 2D Fallback Parity */}
       <CookingStudio3D
         mealKey={selectedMeal.key}
         mealName={selectedMeal.name}
@@ -593,6 +615,18 @@ export function StudentFoodSection({
         choppedIngredients={choppedIngredients}
         addedIngredients={addedIngredients}
         activeBoardIngId={activeBoardIngId}
+        activeKnife={activeKnife}
+        boardChopStage={boardChopStage}
+        maxBoardChopStages={MAX_CHOP_STAGES}
+        waterLevel={waterLevel}
+        pitcherWaterLevel={pitcherWaterLevel}
+        pitcherPourTrigger={pitcherPourTrigger}
+        faucetOn={faucetOn}
+        mixProgress={mixProgress}
+        addedSpices={addedSpices}
+        spiceBurst={spiceBurst}
+        servingsCount={servingsCount}
+        serveTriggerCount={serveTriggerCount}
         heatLevel={heatLevel}
         cookingProgress={cookingProgress}
         stirTriggerCount={stirCount}
@@ -603,13 +637,262 @@ export function StudentFoodSection({
         onIngredientAction={handleIngredientAction}
         onQuickMarketBuy={handleQuickMarketBuy}
         onBoardChopClick={() => chopActiveOrTargetIngredient()}
+        onDropBoardToPot={handleDropBoardToPot}
+        onToggleFaucet={handleToggleFaucet}
+        onPourPitcherToPot={handlePourPitcherToPot}
+        onSprinkleSpice={handleSprinkleSpice}
         onSetHeatLevel={setHeatLevel}
         onStirPan={handleStirPan}
         onServeDish={handleServeDish}
         onSendRecipeToTelegram={() => void handleSendRecipeToTelegram()}
       />
 
-      {/* Dish Gallery + Synchronized Culinary Steps */}
+      {/* Interactive Pro Kitchen Workstation Deck: Knives, Cutting Board, Faucet, Mixing & 8-Jar Spice Rack */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        {/* Knives & Progressive Board Controls */}
+        <div className="lg:col-span-5 rounded-2xl bg-white/75 dark:bg-slate-900/65 border border-slate-200/70 dark:border-white/10 p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+              Pichoq tanlash & To‘g‘rash
+            </h3>
+            <span className="text-[11px] font-mono text-amber-600 dark:text-amber-400">
+              Kesish: {boardChopStage}/{MAX_CHOP_STAGES}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5">
+            {KNIFE_OPTIONS.map((knife) => {
+              const active = activeKnife === knife.id;
+              const rec = selectedMeal.recommendedKnife === knife.id;
+              return (
+                <button
+                  key={knife.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveKnife(knife.id);
+                    playChopSound(knife.id, false);
+                  }}
+                  className={`text-left px-2.5 py-2 rounded-xl border text-[11px] transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-amber-500 text-slate-950 border-amber-400 font-bold'
+                      : 'bg-slate-100/80 dark:bg-slate-800/80 text-slate-800 dark:text-slate-200 border-transparent hover:border-amber-400/50'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="truncate">{knife.label}</span>
+                    {rec && (
+                      <span
+                        className={`text-[9px] font-mono px-1 rounded ${
+                          active ? 'bg-slate-950/20 text-slate-950' : 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-300'
+                        }`}
+                      >
+                        tavsiya
+                      </span>
+                    )}
+                  </div>
+                  <div
+                    className={`text-[10px] mt-0.5 truncate ${
+                      active ? 'text-slate-900' : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    Kuch: +{knife.chopPower} kesim
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => chopActiveOrTargetIngredient()}
+              disabled={!activeBoardMeta}
+              className="flex-1 min-h-[38px] px-3 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-45 text-slate-950 text-xs font-bold cursor-pointer"
+            >
+              To‘g‘rash ({boardChopStage}/{MAX_CHOP_STAGES})
+            </button>
+            <button
+              type="button"
+              onClick={handleDropBoardToPot}
+              disabled={!activeBoardMeta}
+              className="flex-1 min-h-[38px] px-3 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-45 text-slate-950 text-xs font-bold cursor-pointer"
+            >
+              Qozonga solish
+            </button>
+          </div>
+        </div>
+
+        {/* Separate Sink Faucet, Water Pitcher & Mixing Blend Meter */}
+        <div className="lg:col-span-3 rounded-2xl bg-white/75 dark:bg-slate-900/65 border border-slate-200/70 dark:border-white/10 p-4 space-y-3">
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                <Droplets className="w-3.5 h-3.5 text-sky-500" />
+                Rakovina & Idish
+              </h3>
+              <span className="text-[10px] font-mono tabular-nums text-cyan-600 dark:text-cyan-400 font-bold">
+                Idish: {pitcherWaterLevel}%
+              </span>
+            </div>
+            <div className="relative h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-cyan-400 to-sky-500 transition-all duration-150"
+                style={{ width: `${pitcherWaterLevel}%` }}
+              />
+            </div>
+            <div className="flex items-center justify-between text-[10px] font-mono text-slate-500 dark:text-slate-400">
+              <span>Qozondagi suv</span>
+              <span className="text-sky-600 dark:text-sky-400 font-bold">
+                {waterLevel}% / ~{selectedMeal.waterRecommended}%
+              </span>
+            </div>
+            <div className="relative h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-sky-400 to-blue-500 transition-all duration-200"
+                style={{ width: `${waterLevel}%` }}
+              />
+            </div>
+            <div className="flex items-center gap-1.5 pt-1">
+              <button
+                type="button"
+                onClick={handleToggleFaucet}
+                className={`flex-1 min-h-[34px] px-2 rounded-xl text-[11px] font-bold cursor-pointer transition-colors ${
+                  faucetOn
+                    ? 'bg-sky-500 text-slate-950'
+                    : 'bg-sky-500/15 text-sky-700 dark:text-sky-300 hover:bg-sky-500/25'
+                }`}
+              >
+                {faucetOn ? 'Kranni yopish' : 'Idishga to‘ldir'}
+              </button>
+              <button
+                type="button"
+                onClick={handlePourPitcherToPot}
+                className={`flex-1 min-h-[34px] px-2 rounded-xl text-[11px] font-bold cursor-pointer transition-colors ${
+                  pitcherWaterLevel >= 10
+                    ? 'bg-cyan-500 hover:bg-cyan-400 text-slate-950'
+                    : 'bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                Qozonga quyish
+              </button>
+            </div>
+          </div>
+
+          <div className="pt-2 border-t border-slate-200/60 dark:border-white/10 space-y-1.5">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-bold text-slate-700 dark:text-slate-200">
+                Pomidor/Massa aralashuvi
+              </span>
+              <span className="font-mono font-bold text-orange-600 dark:text-orange-400">
+                {mixProgress}%
+              </span>
+            </div>
+            <div className="h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-amber-400 via-orange-500 to-rose-500 transition-all duration-300"
+                style={{ width: `${mixProgress}%` }}
+              />
+            </div>
+            <div className="flex items-center gap-1.5 pt-1">
+              <button
+                type="button"
+                onClick={handleStirPan}
+                className="flex-1 min-h-[34px] px-2.5 rounded-xl bg-orange-500 hover:bg-orange-400 text-slate-950 text-[11px] font-bold cursor-pointer"
+              >
+                Aralashtirish
+              </button>
+              <button
+                type="button"
+                onClick={handleServeDish}
+                disabled={addedIngredients.length === 0 && cookingProgress < 40}
+                className="flex-1 min-h-[34px] px-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-45 text-slate-950 text-[11px] font-bold cursor-pointer inline-flex items-center justify-center gap-1"
+              >
+                <Sparkles className="w-3 h-3" />
+                Suzish ({servingsCount})
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Full 8-Jar Spice Rack (Zira, Tuz, Paprika, Sarimsoq, Koriandr, ...) */}
+        <div className="lg:col-span-4 rounded-2xl bg-white/75 dark:bg-slate-900/65 border border-slate-200/70 dark:border-white/10 p-4 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+              Ziravorlar javoni (8 xil)
+            </h3>
+            <span className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400">
+              {addedSpices.length} sepildi
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 gap-1.5">
+            {SPICE_OPTIONS.map((sp) => {
+              const used = addedSpices.includes(sp.id);
+              const rec = selectedMeal.recommendedSpices.includes(sp.id);
+              return (
+                <button
+                  key={sp.id}
+                  type="button"
+                  onClick={() => handleSprinkleSpice(sp.id)}
+                  className={`flex items-center gap-2 px-2.5 py-2 rounded-xl border text-left text-[11px] cursor-pointer transition-colors ${
+                    used
+                      ? 'bg-emerald-500/18 border-emerald-500/50 text-emerald-800 dark:text-emerald-200 font-semibold'
+                      : rec
+                      ? 'bg-amber-500/12 border-amber-500/40 text-slate-900 dark:text-white'
+                      : 'bg-slate-100/75 dark:bg-slate-800/75 border-transparent text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-white/20'
+                  }`}
+                >
+                  <span
+                    className="w-3 h-3 rounded-full shrink-0 border border-black/15"
+                    style={{ backgroundColor: sp.color }}
+                  />
+                  <span className="truncate flex-1">{sp.label}</span>
+                  {used && <Check className="w-3 h-3 text-emerald-500 shrink-0" />}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* Category Filter + Search Bar for all 30 Dishes */}
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200/60 dark:border-white/10">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {MEAL_CATEGORY_TABS.map((tab) => {
+            const count =
+              tab.id === 'all'
+                ? STUDENT_MEALS.length
+                : STUDENT_MEALS.filter((m) => m.category === tab.id).length;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setFilter(tab.id)}
+                className={`min-h-[36px] px-3 py-1.5 rounded-2xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  filter === tab.id
+                    ? 'liquid-glass-azure text-white'
+                    : 'bg-white/75 dark:bg-slate-900/60 text-slate-700 dark:text-slate-200 border border-slate-200/70 dark:border-white/10 hover:bg-white'
+                }`}
+              >
+                {tab.label} ({count})
+              </button>
+            );
+          })}
+        </div>
+
+        <label className="relative w-full sm:w-64">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Taom yoki masalliq qidirish..."
+            className="w-full pl-9 pr-3 py-2 rounded-2xl bg-white/80 dark:bg-slate-900/70 border border-slate-200/80 dark:border-white/10 text-xs text-slate-900 dark:text-white placeholder:text-slate-400"
+          />
+        </label>
+      </div>
+
+      {/* 30-Dish Gallery + Synchronized Culinary Steps */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         <div className="xl:col-span-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 min-w-0">
           {filteredMeals.map((meal) => {
@@ -688,17 +971,23 @@ export function StudentFoodSection({
               </motion.button>
             );
           })}
+          {filteredMeals.length === 0 && (
+            <div className="col-span-full py-12 text-center text-sm text-slate-500 dark:text-slate-400">
+              Qidiruv bo‘yicha taom topilmadi.
+            </div>
+          )}
         </div>
 
         {/* Step-by-Step Culinary Guide */}
-        <div className="xl:col-span-4 border-t xl:border-t-0 xl:border-l border-slate-200/70 dark:border-white/10 pt-4 xl:pt-0 xl:pl-6 space-y-4 min-w-0">
+        <div className="xl:col-span-4 border-t xl:border-t-0 xl:border-l border-slate-200/70 dark:border-white/10 pt-4 xl:pt-0 xl:pl-6 space-y-4 min-w-0 xl:sticky xl:top-24">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
               <Flame className="w-4 h-4 text-orange-500" />
               Tayyorlash bosqichlari
             </h3>
             <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
-              {boughtIngredients.length}/{selectedMeal.ingredients.length} olindi · {addedIngredients.length} qozonda
+              {boughtIngredients.length}/{selectedMeal.ingredients.length} olindi ·{' '}
+              {addedIngredients.length} qozonda
             </span>
           </div>
 
@@ -739,7 +1028,7 @@ export function StudentFoodSection({
           </ol>
 
           <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-            Maslahat: 3D sahnada chapdagi «TALABA BOZORI» javonidan yoki pastki tugmalardan masalliq oling, taxtani bosib to‘g‘rang va cho‘mich bilan suzing.
+            Maslahat: Sahnada taxtani bosing — kesish; o‘ngga torting — qozonga solish; kranni bosing — suv to‘ldirish; ziravor bankasini bosing — sepish.
           </p>
         </div>
       </div>

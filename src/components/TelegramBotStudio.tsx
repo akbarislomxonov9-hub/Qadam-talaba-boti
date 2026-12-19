@@ -80,19 +80,19 @@ interface TelegramBotStudioProps {
 }
 
 const DEFAULT_PROFILE_STATE: BotProfileState = {
-  name: 'Qadam — Talaba Yordamchisi',
+  name: 'Talaba | Xavfsizlik',
   username: '@QadamTalabaBot',
   shortDescription:
-    'Talabalar uchun dars jadvali, uyga vazifa va imtihon eslatmalari, baholar nazorati va peshqadamlar boti.',
+    'Talaba | Xavfsizlik — dars jadvali, vazifa, viktorina, talaba ovqat, Boyqush AI va 24/7 xavfsizlik boti.',
   description: [
-    'Qadam boti talabalik hayotingizni tartibli boshqarishga yordam beradi:',
+    'Talaba | Xavfsizlik boti talabalik hayotingiz va akkauntingizni himoya qilib, tartibli boshqarishga yordam beradi:',
     '',
     '• Haftalik dars jadvali va auditoriya vaqtlari',
     '• Uyga vazifalar va imtihon kunlari bo‘yicha Telegram eslatmalari',
     '• Baholar va semestr GPA statistikasi',
     '• XP yig‘ish va peshqadamlar jadvalida bellashuv',
     '• Kiruvchi xabar, havola, QR kod va fayllar xavfsizligi',
-    '• iOS 18 Liquid Glass uslubidagi Qadam Mini App',
+    '• Web ilova nomi: open',
     '',
     'Boshlash uchun /start tugmasini bosing.',
   ].join('\n'),

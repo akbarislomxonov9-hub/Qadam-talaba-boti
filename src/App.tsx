@@ -77,6 +77,14 @@ import { QuizArenaSection } from './components/QuizArenaSection';
 import { StudentFoodSection } from './components/StudentFoodSection';
 import { ExtraordinaryStudentTools } from './components/ExtraordinaryStudentTools';
 import { HeroCampus3D } from './components/HeroCampus3D';
+import { BotSimulatorPlayground } from './components/BotSimulatorPlayground';
+import {
+  APP_PAGES_ORDER,
+  PageHeaderBanner,
+  PageNavFooter,
+  type AppPageId,
+} from './components/PageShell';
+import { DAYS_OF_WEEK } from './types/qadam';
 import {
   enqueueOfflineAction,
   flushOfflineOutbox,
@@ -106,9 +114,15 @@ export default function App() {
   const [telegramSession, setTelegramSession] = useState<TelegramSessionUser | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalPurpose, setAuthModalPurpose] = useState<'login' | 'link'>('login');
-  const [activeNavId, setActiveNavId] = useState<
-    'home' | 'schedule' | 'tasks' | 'quiz' | 'food' | 'grades' | 'pro' | 'bot'
-  >('home');
+  const [activeNavId, setActiveNavId] = useState<AppPageId>(() => {
+    try {
+      const hash = window.location.hash.replace(/^#/, '');
+      const valid: AppPageId[] = ['home', 'schedule', 'tasks', 'quiz', 'food', 'grades', 'pro', 'bot'];
+      return valid.includes(hash as AppPageId) ? (hash as AppPageId) : 'home';
+    } catch {
+      return 'home';
+    }
+  });
   const [tourDeepDefault, setTourDeepDefault] = useState<boolean>(() => {
     try {
       return localStorage.getItem('open_tour_offer_deep_v1') === '1';
@@ -142,6 +156,15 @@ export default function App() {
       } catch {
         // ignore storage error
       }
+      showToast('Ajoyib! Istalgan payt «Qo‘llanma» tugmasini yana bosib ko‘rishingiz mumkin.');
+    } else {
+      setTourDeepDefault(true);
+      try {
+        localStorage.setItem('open_tour_offer_deep_v1', '1');
+      } catch {
+        // ignore storage error
+      }
+      showToast('Chuqur batafsil o‘rgatishni olish uchun «Qo‘llanma» tugmasini yana bosing!');
     }
     try {
       localStorage.setItem('qadam_onboarding_seen_v1', '1');
@@ -150,28 +173,55 @@ export default function App() {
     }
   };
 
+  useEffect(() => {
+    const onHashChange = () => {
+      const hash = window.location.hash.replace(/^#/, '');
+      const valid: AppPageId[] = ['home', 'schedule', 'tasks', 'quiz', 'food', 'grades', 'pro', 'bot'];
+      if (valid.includes(hash as AppPageId)) {
+        const nextPage = hash as AppPageId;
+        setActiveNavId(nextPage);
+        setSurface(nextPage === 'bot' ? 'bot' : 'web');
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
   const handleFocusTourTarget = useCallback(
     (targetId: string, surf?: 'web' | 'bot') => {
-      setSurface(surf || 'web');
-      if (surf === 'bot' || targetId === 'bot-full-studio-view') setActiveNavId('bot');
-      else if (targetId === 'telegram-bot-bolimi') setActiveNavId('bot');
-      else if (
+      let targetPage: AppPageId = 'home';
+      if (surf === 'bot' || targetId === 'bot-full-studio-view' || targetId === 'telegram-bot-bolimi') {
+        targetPage = 'bot';
+      } else if (
         targetId === 'pro-boyqush-bolimi' ||
         targetId === 'owl-assistant-panel' ||
         targetId === 'pro-tools-panel'
-      )
-        setActiveNavId('pro');
-      else if (targetId === 'viktorina-bolimi') setActiveNavId('quiz');
-      else if (targetId === 'ovqat-bolimi') setActiveNavId('food');
-      else if (targetId === 'reyting') setActiveNavId('grades');
-      else if (targetId === 'vazifalar-bolimi') setActiveNavId('tasks');
-      else if (
+      ) {
+        targetPage = 'pro';
+      } else if (targetId === 'viktorina-bolimi') {
+        targetPage = 'quiz';
+      } else if (targetId === 'ovqat-bolimi') {
+        targetPage = 'food';
+      } else if (targetId === 'reyting') {
+        targetPage = 'grades';
+      } else if (targetId === 'vazifalar-bolimi') {
+        targetPage = 'tasks';
+      } else if (
         targetId === 'jadval-bolimi' ||
         targetId === 'jadval-import-panel' ||
         targetId === 'jadval-kunlik-panel'
-      )
-        setActiveNavId('schedule');
-      else setActiveNavId('home');
+      ) {
+        targetPage = 'schedule';
+      }
+      setSurface(targetPage === 'bot' ? 'bot' : 'web');
+      setActiveNavId(targetPage);
+      if (targetId && targetId !== 'header-nav-strip') {
+        setTimeout(() => {
+          document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 120);
+      } else {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
     },
     []
   );
@@ -283,8 +333,8 @@ export default function App() {
         id: 'init_bot_msg',
         sender: 'bot',
         command: '/start',
-        title: 'Qadam Talaba Yordamchisi',
-        text: 'Salom! Men Qadam botiman. /start tugmasini bosing — sizga premium stiker, rangli oynali menyu, profil ulash va link/QR/fayl xavfsizlik nazoratini yuboraman.',
+        title: 'Talaba | Xavfsizlik',
+        text: 'Salom! Men Talaba | Xavfsizlik botiman. /start tugmasini bosing — sizga premium stiker, rangli oynali menyu, profil ulash va link/QR/fayl xavfsizlik nazoratini yuboraman.',
         stickerPath: STICKER_WELCOME_IMAGE,
         buttons: [
           [
@@ -1049,33 +1099,79 @@ export default function App() {
 
   const pendingHomeworkCount = homeworks.filter((h) => h.status === 'pending').length;
 
-  const handleProNavSelect = (
-    id: 'home' | 'schedule' | 'tasks' | 'quiz' | 'food' | 'grades' | 'pro' | 'bot'
-  ) => {
+  const handleProNavSelect = (id: AppPageId) => {
     setActiveNavId(id);
-    if (id === 'bot') {
-      setSurface('bot');
-      return;
+    setSurface(id === 'bot' ? 'bot' : 'web');
+    try {
+      const nextHash = `#${id}`;
+      if (window.location.hash !== nextHash) {
+        window.history.pushState(null, '', nextHash);
+      }
+    } catch {
+      // Ignore history restrictions
     }
-    setSurface('web');
-    if (id === 'home') {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
-    }
-    const anchorMap: Record<string, string> = {
-      schedule: 'jadval-bolimi',
-      tasks: 'vazifalar-bolimi',
-      quiz: 'viktorina-bolimi',
-      food: 'ovqat-bolimi',
-      grades: 'reyting',
-      pro: 'pro-boyqush-bolimi',
-    };
-    const targetId = anchorMap[id];
-    if (targetId) {
-      setTimeout(() => {
-        document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, 60);
-    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleQuickAddLessonFromBot = (draft: {
+    dayOfWeek: ScheduleItem['dayOfWeek'];
+    subject: string;
+    startTime: string;
+    teacher?: string;
+    room?: string;
+  }) => {
+    const startHour = parseInt(draft.startTime.split(':')[0] || '9', 10);
+    const endHour = Math.min(23, startHour + 1);
+    const endMins = draft.startTime.split(':')[1] || '20';
+    void handleAddSchedule({
+      dayOfWeek: draft.dayOfWeek,
+      subject: draft.subject,
+      teacher: draft.teacher || 'Aniqlanmagan',
+      room: draft.room || '204-xona',
+      startTime: draft.startTime,
+      endTime: `${String(endHour).padStart(2, '0')}:${endMins}`,
+      lessonType: "Ma'ruza",
+    });
+  };
+
+  const handleQuickAddHomeworkFromBot = (draft: {
+    subject: string;
+    title: string;
+    dueDate: string;
+  }) => {
+    void handleAddHomework({
+      subject: draft.subject,
+      title: draft.title,
+      description: 'Telegram bot Mini App orqali qo‘shildi',
+      dueDate: draft.dueDate,
+      priority: "O'rta",
+    });
+  };
+
+  const handleToggleHomeworkById = (id: string) => {
+    const found = homeworks.find((h) => h.id === id);
+    if (found) void handleToggleHomework(found);
+  };
+
+  const handleQuickAddGradeFromBot = (draft: {
+    subject: string;
+    score: number;
+    maxScore: number;
+    credits: number;
+  }) => {
+    void handleAddGrade({
+      subject: draft.subject,
+      assessmentType: 'Joriy baho',
+      score: draft.score,
+      maxScore: draft.maxScore,
+      credits: draft.credits,
+      date: new Date().toISOString().slice(0, 10),
+    });
+  };
+
+  const handleEarnXpFromBot = (points: number, reason: string) => {
+    setBonusXp((x) => x + points);
+    showToast(`${reason} · +${points} XP`);
   };
 
   return (
@@ -1137,11 +1233,29 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setTourOpen(true)}
-                className="pro-btn inline-flex items-center gap-1.5 px-3 py-2 rounded-2xl text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-800/70 min-h-[40px] whitespace-nowrap shrink-0 cursor-pointer"
+                title={
+                  tourDeepDefault
+                    ? 'Chuqur batafsil o‘rgatishni olish uchun Qo‘llanmani yana bosing'
+                    : 'Tezkor qo‘llanmani ochish'
+                }
+                className={`pro-btn inline-flex items-center gap-1.5 px-3 py-2 rounded-2xl text-xs font-semibold min-h-[40px] whitespace-nowrap shrink-0 cursor-pointer transition-all ${
+                  tourDeepDefault
+                    ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-400/70 shadow-sm shadow-amber-500/20'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-800/70'
+                }`}
               >
-                <HelpCircle className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                <HelpCircle
+                  className={`w-3.5 h-3.5 ${
+                    tourDeepDefault
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : 'text-blue-600 dark:text-blue-400'
+                  }`}
+                />
+                <span className="sm:hidden">
+                  {tourDeepDefault ? 'Yana bos' : 'Qo‘llanma'}
+                </span>
                 <span className="hidden sm:inline">
-                  {tourDeepDefault ? 'Yana bosing · Chuqur' : 'Qo‘llanma'}
+                  {tourDeepDefault ? 'Qo‘llanma · Yana bosing (Chuqur)' : 'Qo‘llanma'}
                 </span>
               </button>
               <button
@@ -1277,12 +1391,12 @@ export default function App() {
           </div>
         </div>
 
-        {/* SMOOTH ANIMATED SURFACE SWITCHER */}
+        {/* SEPARATE FULL-LENGTH PAGES WITH SMOOTH TRANSITIONS */}
         <AnimatePresence mode="wait">
-          {/* WEB PLATFORM VIEW */}
-          {surface === 'web' && (
+          {/* 1. HOME PAGE (Full Long Overview + 3D Campus + Bot Simulator Preview) */}
+          {activeNavId === 'home' && (
             <motion.div
-              key="surface_web"
+              key="page_home"
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -10 }}
@@ -1295,16 +1409,16 @@ export default function App() {
                   <div className="lg:col-span-7 liquid-glass rounded-[32px] p-6 sm:p-10 flex flex-col justify-between gap-6">
                     <div className="space-y-4">
                       <p className="text-xs font-medium text-blue-700 dark:text-blue-300">
-                        Talabalar jadvali · Telegram Bot · Mobil PWA · Reyting
+                        Alohida sahifalar · 24/7 Telegram Bot · 3D Campus · Reyting
                       </p>
                       <h1
                         className="text-3xl sm:text-5xl font-bold tracking-tight text-slate-900 dark:text-white leading-[1.1]"
                         style={{ textWrap: 'balance' }}
                       >
-                        Dars jadvali, vazifalar va imtihonlar bitta shisha ekotizimda
+                        Dars jadvali, vazifalar va imtihonlar bitta ekotizimda
                       </h1>
                       <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 max-w-2xl leading-relaxed">
-                        Darslaringizni rejalashtiring, uyga vazifa va imtihon eslatmalarini stikerlar bilan Telegram botingizga yuboring hamda baholaringiz orqali peshqadamlar jadvalida yetakchiga aylaning.
+                        Har bir bo‘lim endi alohida to‘liq uzun sahifaga ajratilgan: dars jadvali, vazifalar, viktorina, talaba ovqati, baholar, pro vositalar va saytning o‘zida botni jonli sinash maydoni.
                       </p>
                     </div>
 
@@ -1317,7 +1431,7 @@ export default function App() {
                         className="pro-btn liquid-glass-azure inline-flex items-center gap-2 px-6 py-3 rounded-2xl text-sm font-semibold text-white min-h-[48px] whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         <Bot className="w-4 h-4" />
-                        Telegram Bot (/start)
+                        Botni sinab ko‘rish
                       </motion.button>
                       <motion.button
                         whileHover={{ scale: 1.02, y: -1 }}
@@ -1327,7 +1441,7 @@ export default function App() {
                         className="pro-btn liquid-glass-subtle inline-flex items-center gap-2 px-5 py-3 rounded-2xl text-sm font-semibold text-slate-800 dark:text-slate-100 hover:bg-white/80 dark:hover:bg-slate-800/70 min-h-[48px] whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         <Calendar className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                        Dars jadvali &amp; Rasm import
+                        Dars jadvali sahifasi
                       </motion.button>
                     </div>
                   </div>
@@ -1396,33 +1510,518 @@ export default function App() {
                 </div>
               </section>
 
-              {/* Timetable + Homework & Exams */}
-              <div className="grid grid-cols-1 xl:grid-cols-12 gap-8 items-start">
-                <div id="jadval-bolimi" className="xl:col-span-6 scroll-mt-28">
-                  <ScheduleSection
-                    schedules={schedules}
-                    onAddSchedule={handleAddSchedule}
-                    onImportSchedules={handleImportSchedules}
-                    onImportHomeworks={handleImportHomeworks}
-                    onDeleteSchedule={handleDeleteSchedule}
-                  />
+              {/* Separate Pages Launcher Grid */}
+              <section className="space-y-5">
+                <div className="space-y-1">
+                  <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+                    Barcha alohida sahifalar
+                  </h2>
+                  <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300">
+                    Kerakli bo‘limni tanlang — har biri alohida, to‘liq uzun va kengaytirilgan sahifa bo‘lib ochiladi
+                  </p>
                 </div>
-                <div id="vazifalar-bolimi" className="xl:col-span-6 scroll-mt-28">
-                  <HomeworkAndExamsSection
-                    homeworks={homeworks}
-                    exams={exams}
-                    onAddHomework={handleAddHomework}
-                    onToggleHomework={handleToggleHomework}
-                    onDeleteHomework={handleDeleteHomework}
-                    onSendHomeworkToTelegram={handleSendHomeworkToTelegram}
-                    onAddExam={handleAddExam}
-                    onDeleteExam={handleDeleteExam}
-                    onSendExamToTelegram={handleSendExamToTelegram}
-                  />
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {APP_PAGES_ORDER.filter((p) => p.id !== 'home').map((pageItem, idx) => {
+                    const countText =
+                      pageItem.id === 'schedule'
+                        ? `${schedules.length} ta dars`
+                        : pageItem.id === 'tasks'
+                        ? `${pendingHomeworkCount} ta faol vazifa · ${exams.length} imtihon`
+                        : pageItem.id === 'quiz'
+                        ? 'Yakka & Guruh / Kanal'
+                        : pageItem.id === 'food'
+                        ? '6 ta retsept · 3D bozor'
+                        : pageItem.id === 'grades'
+                        ? `GPA ${currentGpa.toFixed(2)} · ${currentXp} XP`
+                        : pageItem.id === 'pro'
+                        ? `${focusSessions} ta fokus · 3D ruletka`
+                        : '10 ta til · Jonli sinov';
+
+                    return (
+                      <motion.button
+                        key={pageItem.id}
+                        type="button"
+                        initial={{ opacity: 0, y: 12 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ delay: idx * 0.04, duration: 0.24 }}
+                        onClick={() => handleProNavSelect(pageItem.id)}
+                        className="pro-kpi-card liquid-glass rounded-3xl p-6 text-left space-y-2.5 hover:border-blue-300 dark:hover:border-blue-500/40 cursor-pointer flex flex-col justify-between"
+                      >
+                        <div className="space-y-1.5">
+                          <p className="text-[11px] font-mono text-blue-700 dark:text-blue-300">
+                            0{idx + 1}. {countText}
+                          </p>
+                          <h3 className="text-lg font-bold text-slate-900 dark:text-white">
+                            {pageItem.label}
+                          </h3>
+                          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                            {pageItem.shortDesc}
+                          </p>
+                        </div>
+                        <span className="text-xs font-semibold text-blue-700 dark:text-blue-300 pt-2">
+                          Sahifani ochish →
+                        </span>
+                      </motion.button>
+                    );
+                  })}
                 </div>
+              </section>
+
+              {/* Embedded In-Browser Live Bot Test Section right on Home */}
+              <section id="bot-sinov-bolimi" className="space-y-4 scroll-mt-28">
+                <div className="flex flex-wrap items-end justify-between gap-3">
+                  <div>
+                    <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+                      Saytda botni darhol sinab ko‘ring
+                    </h2>
+                    <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-0.5">
+                      Telegramga chiqmasdan /start, 10 ta til, dars qo‘shish, rasm, audio, video va PDF sinovlarini shu yerda tekshiring
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleProNavSelect('bot')}
+                    className="pro-btn liquid-glass-subtle px-4 py-2 rounded-2xl text-xs font-semibold text-blue-700 dark:text-blue-300 cursor-pointer"
+                  >
+                    To‘liq Bot sahifasini ochish →
+                  </button>
+                </div>
+                <BotSimulatorPlayground
+                  compact
+                  studentName={studentName}
+                  studentGroup={effectiveGroupName}
+                  schedules={schedules}
+                  homeworks={homeworks}
+                  exams={exams}
+                  grades={grades}
+                  leaderboard={leaderboard}
+                  currentGpa={currentGpa}
+                  currentXp={currentXp}
+                  onAddQuickLesson={handleQuickAddLessonFromBot}
+                  onDeleteSchedule={(id) => void handleDeleteSchedule(id)}
+                  onAddQuickHomework={handleQuickAddHomeworkFromBot}
+                  onToggleHomework={handleToggleHomeworkById}
+                  onDeleteHomework={(id) => void handleDeleteHomework(id)}
+                  onAddQuickGrade={handleQuickAddGradeFromBot}
+                  onEarnXp={handleEarnXpFromBot}
+                  onNavigatePage={handleProNavSelect}
+                />
+              </section>
+
+              {/* How open works (3 editorial steps) */}
+              <section className="liquid-glass rounded-[32px] p-6 sm:p-10 space-y-6">
+                <div className="space-y-1 max-w-2xl">
+                  <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+                    Platformadan qanday foydalaniladi?
+                  </h2>
+                  <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300">
+                    Uch oddiy qadam bilan darslar, eslatmalar va Telegram botni sinxronlashtiring
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                  {[
+                    {
+                      step: '01. Rejalashtiring',
+                      title: 'Dars jadvali va vazifalarni kiriting',
+                      desc: 'Qo‘lda kiriting yoki jadval rasmini/PDF faylini yuklang — dars nomi, o‘qituvchi va kuni avtomatik aniqlanadi.',
+                    },
+                    {
+                      step: '02. Botda sinang va ulang',
+                      title: 'Saytda test qilib, Telegramga ulang',
+                      desc: '10 ta tilni tekshiring, kiruvchi audio/video qotmasdan kelishini ko‘ring va profilingizni real botga ulang.',
+                    },
+                    {
+                      step: '03. O‘sing va bellashing',
+                      title: 'Viktorina, GPA va 3D oshxona',
+                      desc: 'Guruhda test o‘ynang, byudjetga mos taom pishiring va XP yig‘ib peshqadamlar qatoriga chiqing.',
+                    },
+                  ].map((item) => (
+                    <div key={item.step} className="space-y-2 border-t border-slate-200/80 dark:border-white/10 pt-4">
+                      <p className="text-xs font-mono font-semibold text-blue-700 dark:text-blue-300">
+                        {item.step}
+                      </p>
+                      <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                        {item.title}
+                      </h3>
+                      <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                        {item.desc}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              <PageNavFooter currentPage="home" onNavigate={handleProNavSelect} />
+            </motion.div>
+          )}
+
+          {/* 2. SCHEDULE PAGE (Full Long Dedicated Page) */}
+          {activeNavId === 'schedule' && (
+            <motion.div
+              key="page_schedule"
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              className="space-y-8"
+            >
+              <PageHeaderBanner
+                kicker={`Dars jadvali · Guruh ${effectiveGroupName}`}
+                title="Haftalik dars jadvali va rasm/PDF import"
+                description="Har bir kun uchun darslarni qo‘lda qo‘shing yoki rasm, PDF va hujjat yuklab dars, o‘qituvchi va kunini avtomatik aniqlang."
+                onTryBot={() => handleProNavSelect('bot')}
+                stats={[
+                  { label: 'Jami darslar', value: schedules.length, hint: 'Hafta bo‘yicha' },
+                  { label: 'O‘quv kunlari', value: 6, hint: 'Dushanba–Shanba' },
+                  {
+                    label: 'O‘qituvchilar',
+                    value: new Set(schedules.map((s) => s.teacher).filter(Boolean)).size,
+                    hint: 'Biriktirilgan',
+                  },
+                  {
+                    label: 'Xonalar',
+                    value: new Set(schedules.map((s) => s.room).filter(Boolean)).size,
+                    hint: 'Auditoriyalar',
+                  },
+                ]}
+              />
+
+              <div id="jadval-bolimi" className="scroll-mt-28">
+                <ScheduleSection
+                  schedules={schedules}
+                  onAddSchedule={handleAddSchedule}
+                  onImportSchedules={handleImportSchedules}
+                  onImportHomeworks={handleImportHomeworks}
+                  onDeleteSchedule={handleDeleteSchedule}
+                />
               </div>
 
-              {/* Grades & Leaderboard */}
+              {/* Weekly Density Overview */}
+              <section className="liquid-glass rounded-[32px] p-6 sm:p-8 space-y-5">
+                <div className="space-y-1">
+                  <h2 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white">
+                    Kunlar kesimida darslar taqsimoti
+                  </h2>
+                  <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300">
+                    Qaysi kun eng band ekanini bir qarashda ko‘ring va dam olish vaqtini rejalashtiring
+                  </p>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                  {DAYS_OF_WEEK.map((day) => {
+                    const count = schedules.filter((s) => s.dayOfWeek === day).length;
+                    const max = Math.max(1, ...DAYS_OF_WEEK.map((d) => schedules.filter((s) => s.dayOfWeek === d).length));
+                    const pct = Math.round((count / max) * 100);
+                    return (
+                      <div
+                        key={day}
+                        className="rounded-2xl bg-slate-50/80 dark:bg-slate-900/60 border border-slate-200/70 dark:border-white/10 p-4 space-y-2.5"
+                      >
+                        <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">{day}</p>
+                        <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white">
+                          {count}
+                        </p>
+                        <div className="w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-blue-600 dark:bg-blue-400 transition-all duration-300"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {count === 0 ? 'Bo‘sh kun' : `${count} ta dars`}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+
+              <section className="liquid-glass rounded-[32px] p-6 sm:p-8 grid grid-cols-1 md:grid-cols-3 gap-6">
+                {[
+                  {
+                    t: 'Rasm orqali qo‘shish',
+                    d: 'Jadval suratini yuklaganingizda "Ona tili", "Matematika" kabi fan so‘zlari va hafta kuni avtomatik ajratiladi.',
+                  },
+                  {
+                    t: 'PDF va fayllar',
+                    d: 'Fakultet yuborgan PDF jadvalni to‘g‘ridan-to‘g‘ri tepadan yuklab, barcha darslarni bir vaqtda import qiling.',
+                  },
+                  {
+                    t: 'Bot orqali tezkor qoshish',
+                    d: 'Telegram Bot sahifasida "Dushanba 10:00 Ona tili" deb yozsangiz ham dars shu jadvalga darhol qo‘shiladi.',
+                  },
+                ].map((tip) => (
+                  <div key={tip.t} className="space-y-1.5">
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">{tip.t}</h3>
+                    <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                      {tip.d}
+                    </p>
+                  </div>
+                ))}
+              </section>
+
+              <PageNavFooter currentPage="schedule" onNavigate={handleProNavSelect} />
+            </motion.div>
+          )}
+
+          {/* 3. TASKS & EXAMS PAGE */}
+          {activeNavId === 'tasks' && (
+            <motion.div
+              key="page_tasks"
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              className="space-y-8"
+            >
+              <PageHeaderBanner
+                kicker="Vazifalar · Imtihonlar · Telegram eslatmalar"
+                title="Uyga vazifalar va imtihonlar boshqaruvi"
+                description="Topshiriqlarni muddati bo‘yicha nazorat qiling, bajarilganlarini belgilang va muhim imtihon eslatmalarini stikerlar bilan Telegram botingizga yuboring."
+                accentClass="from-emerald-600/12 via-teal-500/8 to-transparent"
+                onTryBot={() => handleProNavSelect('bot')}
+                stats={[
+                  { label: 'Faol vazifalar', value: pendingHomeworkCount, hint: 'Bajarilishi kutilmoqda' },
+                  { label: 'Bajarilgan', value: completedCount, hint: 'XP qo‘shilgan' },
+                  { label: 'Yaqin imtihonlar', value: exams.length, hint: 'Eslatma bilan' },
+                  {
+                    label: 'Tayyorgarlik',
+                    value: `${homeworks.length > 0 ? Math.round((completedCount / homeworks.length) * 100) : 0}%`,
+                    hint: 'Umumiy ko‘rsatkich',
+                  },
+                ]}
+              />
+
+              <div id="vazifalar-bolimi" className="scroll-mt-28">
+                <HomeworkAndExamsSection
+                  homeworks={homeworks}
+                  exams={exams}
+                  onAddHomework={handleAddHomework}
+                  onToggleHomework={handleToggleHomework}
+                  onDeleteHomework={handleDeleteHomework}
+                  onSendHomeworkToTelegram={handleSendHomeworkToTelegram}
+                  onAddExam={handleAddExam}
+                  onDeleteExam={handleDeleteExam}
+                  onSendExamToTelegram={handleSendExamToTelegram}
+                />
+              </div>
+
+              <section className="liquid-glass rounded-[32px] p-6 sm:p-8 grid grid-cols-1 md:grid-cols-3 gap-6">
+                {[
+                  {
+                    t: '1. Muddat bo‘yicha saralash',
+                    d: 'Avval eng muhim va muddati yaqin vazifalarni tugating — har bir topshiriq XP va reyting ballingizni oshiradi.',
+                  },
+                  {
+                    t: '2. Telegram eslatma yuborish',
+                    d: 'Har bir vazifa va imtihon yonidagi yuborish tugmasi orqali o‘zingizga yoki guruhingizga chiroyli eslatma tashlang.',
+                  },
+                  {
+                    t: '3. Oflayn rejimda ham ishlaydi',
+                    d: 'Internet bo‘lmasa ham yangi vazifalar saqlanadi va aloqa tiklanishi bilan Telegram va bulutga sinxronlanadi.',
+                  },
+                ].map((item) => (
+                  <div key={item.t} className="space-y-1.5">
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">{item.t}</h3>
+                    <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                      {item.d}
+                    </p>
+                  </div>
+                ))}
+              </section>
+
+              <PageNavFooter currentPage="tasks" onNavigate={handleProNavSelect} />
+            </motion.div>
+          )}
+
+          {/* 4. QUIZ ARENA PAGE */}
+          {activeNavId === 'quiz' && (
+            <motion.div
+              key="page_quiz"
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              className="space-y-8"
+            >
+              <PageHeaderBanner
+                kicker="Viktorina Arenasi · Yakka · Guruh / Kanal"
+                title="Bilim bellashuvi va dumaloq taymerli testlar"
+                description="O‘zingiz savol tuzing, limitni 1 dan 30 tagacha tanlang, yakka o‘ynang yoki Telegram guruh/kanalga yuborib kim nechta topganini avtomatik aniqlang."
+                accentClass="from-amber-500/14 via-orange-500/8 to-transparent"
+                onTryBot={() => handleProNavSelect('bot')}
+                stats={[
+                  { label: 'Joriy XP', value: currentXp, hint: 'To‘plangan ball' },
+                  { label: 'Savol limiti', value: '1–30', hint: 'Erkin tanlov' },
+                  { label: 'Taymer', value: 'Dumaloq', hint: '10s / 15s / 20s / 30s' },
+                  { label: 'Guruh rejimi', value: 'Tayyor', hint: 'Bot natija yuboradi' },
+                ]}
+              />
+
+              <QuizArenaSection
+                studentName={studentName}
+                telegramChatId={telegramChatId}
+                onChangeTelegramChatId={setTelegramChatId}
+                onEarnXp={(pts, msg) => {
+                  setBonusXp((x) => x + pts);
+                  showToast(`${msg} · +${pts} XP`);
+                }}
+                onDispatchMessageToBotChat={({ title, text }) => {
+                  setBotMessages((prev) => [
+                    ...prev,
+                    {
+                      id: `qz_res_${Date.now()}`,
+                      sender: 'bot',
+                      command: '/viktorina',
+                      title,
+                      text,
+                      stickerPath: STICKER_TROPHY_IMAGE,
+                      sentLive: true,
+                      timestamp: new Date().toLocaleTimeString('uz-UZ', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      }),
+                    },
+                  ]);
+                  showToast('Viktorina natijalari Telegram guruh/kanalga yuborildi');
+                }}
+              />
+
+              <section className="liquid-glass rounded-[32px] p-6 sm:p-8 grid grid-cols-1 md:grid-cols-3 gap-6">
+                {[
+                  {
+                    t: 'Yakka mashq rejimi',
+                    d: 'Imtihondan oldin dumaloq soniyacha bilan tez fikrlashni mashq qiling va har bir to‘g‘ri javob uchun XP yig‘ing.',
+                  },
+                  {
+                    t: 'Kanal va guruh bellashuvi',
+                    d: 'Guruh yoki kanal manzilini kiriting (bot admin bo‘lishi kerak) — tugmali savollar yuboriladi va yakunda reyting tashlanadi.',
+                  },
+                  {
+                    t: 'Shaxsiy test tuzuvchi',
+                    d: 'O‘zingiz savol turi (Aralash, A/B/C/D, Ha/Yo‘q) va savol sonini tanlab, guruhdoshlar uchun yangi bellashuv yarating.',
+                  },
+                ].map((item) => (
+                  <div key={item.t} className="space-y-1.5">
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">{item.t}</h3>
+                    <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                      {item.d}
+                    </p>
+                  </div>
+                ))}
+              </section>
+
+              <PageNavFooter currentPage="quiz" onNavigate={handleProNavSelect} />
+            </motion.div>
+          )}
+
+          {/* 5. STUDENT FOOD PAGE */}
+          {activeNavId === 'food' && (
+            <motion.div
+              key="page_food"
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              className="space-y-8"
+            >
+              <PageHeaderBanner
+                kicker="Talaba Ovqat · 3D Bozori · Jonli oshxona"
+                title="Byudjetga mos taomlar va interaktiv oshxona"
+                description="Byudjetingizni kiriting, do‘kon javonidan masalliqlarni oling, pichoqda pomidor to‘g‘rang, cho‘mich bilan qozonni aralashtiring va retseptni Telegramga yuboring."
+                accentClass="from-orange-500/14 via-rose-500/8 to-transparent"
+                onTryBot={() => handleProNavSelect('bot')}
+                stats={[
+                  { label: 'Taomlar soni', value: 6, hint: 'Tejamkor retseptlar' },
+                  { label: 'Sahna', value: '3D / 2D', hint: 'Har qurilmada ishlaydi' },
+                  { label: 'Byudjet', value: 'Jonli', hint: 'Qoldiq hisoblanadi' },
+                  { label: 'Telegram', value: 'Bir bosish', hint: 'Retsept yuborish' },
+                ]}
+              />
+
+              <StudentFoodSection
+                telegramChatId={telegramChatId}
+                onEarnXp={(pts, msg) => {
+                  setBonusXp((x) => x + pts);
+                  showToast(`${msg} · +${pts} XP`);
+                }}
+                onRecipeSentToBot={(title, text, sentLive) => {
+                  setBotMessages((prev) => [
+                    ...prev,
+                    {
+                      id: `food_ui_${Date.now()}`,
+                      sender: 'bot',
+                      command: '/ovqat',
+                      title: `🍽️ ${title}`,
+                      text,
+                      stickerPath: STICKER_WELCOME_IMAGE,
+                      sentLive,
+                      timestamp: new Date().toLocaleTimeString('uz-UZ', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      }),
+                    },
+                  ]);
+                  showToast(
+                    sentLive
+                      ? 'Retsept Telegram botingizga yuborildi'
+                      : 'Retsept bot oynasiga joylandi'
+                  );
+                }}
+              />
+
+              <section className="liquid-glass rounded-[32px] p-6 sm:p-8 grid grid-cols-1 md:grid-cols-3 gap-6">
+                {[
+                  {
+                    t: '1. Byudjet nazorati',
+                    d: 'Hamyoningizdagi summani kiriting — har bir xarid qilingan masalliq narxi avtomatik ayirilib boradi.',
+                  },
+                  {
+                    t: '2. To‘g‘rash va pishirish',
+                    d: 'Taxtachani bosib sabzavot to‘g‘rang, olov darajasini sozlang va cho‘mich yordamida taomni aralashtiring.',
+                  },
+                  {
+                    t: '3. Retseptni saqlash',
+                    d: 'Tayyor taom va kerakli mahsulotlar ro‘yxatini bir bosishda Telegram botingizga jo‘nating.',
+                  },
+                ].map((item) => (
+                  <div key={item.t} className="space-y-1.5">
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">{item.t}</h3>
+                    <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                      {item.d}
+                    </p>
+                  </div>
+                ))}
+              </section>
+
+              <PageNavFooter currentPage="food" onNavigate={handleProNavSelect} />
+            </motion.div>
+          )}
+
+          {/* 6. GRADES & LEADERBOARD PAGE */}
+          {activeNavId === 'grades' && (
+            <motion.div
+              key="page_grades"
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              className="space-y-8"
+            >
+              <PageHeaderBanner
+                kicker={`Baholar & Reyting · ${effectiveGroupName}`}
+                title="GPA tahlili va peshqadamlar jadvali"
+                description="Har bir oraliq va yakuniy nazorat ballarini kiriting, vaznli GPA ko‘rsatkichingizni kuzating va guruhdoshlaringiz orasida reytingda yuqorilang."
+                accentClass="from-indigo-600/12 via-blue-500/8 to-transparent"
+                onTryBot={() => handleProNavSelect('bot')}
+                stats={[
+                  { label: 'Joriy GPA', value: currentGpa.toFixed(2), hint: '5.0 tizim bo‘yicha' },
+                  { label: 'XP ball', value: currentXp, hint: 'Umumiy faollik' },
+                  { label: 'Kiritilgan baholar', value: grades.length, hint: 'Nazorat ishlari' },
+                  { label: 'Ishtirokchilar', value: leaderboard.length, hint: 'Reyting jadvalida' },
+                ]}
+              />
+
               <div id="reyting" className="scroll-mt-28">
                 <GradesAndLeaderboardSection
                   grades={grades}
@@ -1438,234 +2037,261 @@ export default function App() {
                 />
               </div>
 
-              {/* Pro Vositalar va Yordamchi Boyqush */}
-              <section id="pro-boyqush-bolimi" className="space-y-4 scroll-mt-28">
-                <div>
-                  <h2 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900 dark:text-white">
-                    Pro Vositalar va Yordamchi Boyqush
-                  </h2>
-                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-0.5">
-                  AI Yordamchi Boyqush bilan tayyorlaning, Pomodoro taymer, konspektlar, fleshkartalar va GPA maqsad kalkulyatoridan foydalaning
-                </p>
-              </div>
-              <div className="grid grid-cols-1 xl:grid-cols-12 gap-8 items-start">
-                <div id="owl-assistant-panel" className="xl:col-span-5 scroll-mt-28">
-                  <OwlAssistantPanel
-                    studentName={studentName}
-                    studentGroup={effectiveGroupName}
-                    currentGpa={currentGpa}
-                    currentXp={currentXp}
-                    schedules={schedules}
-                    homeworks={homeworks}
-                    exams={exams}
-                    grades={grades}
-                  />
-                </div>
-                <div id="pro-tools-panel" className="xl:col-span-7 scroll-mt-28">
-                  <ProToolsSection
-                    notes={notes}
-                    flashcards={flashcards}
-                    currentGpa={currentGpa}
-                    focusSessions={focusSessions}
-                    onAddNote={handleAddNote}
-                    onDeleteNote={handleDeleteNote}
-                    onAddFlashcard={handleAddFlashcard}
-                    onToggleFlashcardMastered={handleToggleFlashcardMastered}
-                    onDeleteFlashcard={handleDeleteFlashcard}
-                    onCompleteFocusSession={handleCompleteFocusSession}
-                  />
-                </div>
-              </div>
-            </section>
-
-            {/* Viktorina Arenasi (Kanal / Guruh / Creator / Circular Timer) */}
-            <QuizArenaSection
-              studentName={studentName}
-              telegramChatId={telegramChatId}
-              onChangeTelegramChatId={setTelegramChatId}
-              onEarnXp={(pts, msg) => {
-                setBonusXp((x) => x + pts);
-                showToast(`${msg} · +${pts} XP`);
-              }}
-              onDispatchMessageToBotChat={({ title, text }) => {
-                setBotMessages((prev) => [
-                  ...prev,
-                  {
-                    id: `qz_res_${Date.now()}`,
-                    sender: 'bot',
-                    command: '/viktorina',
-                    title,
-                    text,
-                    stickerPath: STICKER_TROPHY_IMAGE,
-                    sentLive: true,
-                    timestamp: new Date().toLocaleTimeString('uz-UZ', {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    }),
-                  },
-                ]);
-                showToast('Viktorina natijalari Telegram guruh/kanalga yuborildi');
-              }}
-            />
-
-            {/* Talaba Ovqat & Jonli Oshxona Studiyasi */}
-            <StudentFoodSection
-              telegramChatId={telegramChatId}
-              onEarnXp={(pts, msg) => {
-                setBonusXp((x) => x + pts);
-                showToast(`${msg} · +${pts} XP`);
-              }}
-              onRecipeSentToBot={(title, text, sentLive) => {
-                setBotMessages((prev) => [
-                  ...prev,
-                  {
-                    id: `food_ui_${Date.now()}`,
-                    sender: 'bot',
-                    command: '/ovqat',
-                    title: `🍽️ ${title}`,
-                    text,
-                    stickerPath: STICKER_WELCOME_IMAGE,
-                    sentLive,
-                    timestamp: new Date().toLocaleTimeString('uz-UZ', {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    }),
-                  },
-                ]);
-                showToast(
-                  sentLive
-                    ? 'Retsept Telegram botingizga yuborildi'
-                    : 'Retsept bot oynasiga joylandi'
-                );
-              }}
-            />
-
-            {/* G'ayritabiiy Talaba Studiyasi (Ruletka, REM Uyqu, Najot, Vaqt Kapsulasi) */}
-            <ExtraordinaryStudentTools
-              studentName={studentName}
-              telegramChatId={telegramChatId}
-              onEarnXp={(pts, msg) => {
-                setBonusXp((x) => x + pts);
-                showToast(`${msg} · +${pts} XP`);
-              }}
-              onToolNotification={(title, text) => {
-                setBotMessages((prev) => [
-                  ...prev,
-                  {
-                    id: `tool_ui_${Date.now()}`,
-                    sender: 'bot',
-                    command: '/pro',
-                    title,
-                    text,
-                    stickerPath: STICKER_WELCOME_IMAGE,
-                    sentLive: false,
-                    timestamp: new Date().toLocaleTimeString('uz-UZ', {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    }),
-                  },
-                ]);
-                showToast(title);
-              }}
-            />
-
-            {/* Embedded Telegram Bot Studio */}
-            <section id="telegram-bot-bolimi" className="space-y-4 scroll-mt-28">
-              <div>
-                <h2 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900 dark:text-white">
-                  Ulangan Telegram Bot, Xavfsizlik va 15 ta Premium Stiker
+              <section className="liquid-glass rounded-[32px] p-6 sm:p-8 space-y-4">
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                  5 ballik GPA baholash mezonlari
                 </h2>
-                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-0.5">
-                  /start yoki /profil buyrug‘ini bosing, botning o‘zida telefon raqam + kod + 2FA orqali profilingizni ulang va 15 ta stiker yuboring
-                </p>
-              </div>
-              <TelegramBotStudio
-                studentName={studentName}
-                studentGroup={effectiveGroupName}
-                telegramSession={telegramSession}
-                schedules={schedules}
-                homeworks={homeworks}
-                exams={exams}
-                grades={grades}
-                leaderboard={leaderboard}
-                currentXp={currentXp}
-                currentGpa={currentGpa}
-                messages={botMessages}
-                onAppendMessage={(msg) => setBotMessages((prev) => [...prev, msg])}
-                onNavigateToSection={(sectionId) => {
-                  setSurface('web');
-                  setActiveNavId(
-                    sectionId === 'jadval-bolimi'
-                      ? 'schedule'
-                      : sectionId === 'vazifalar-bolimi'
-                      ? 'tasks'
-                      : sectionId === 'reyting'
-                      ? 'grades'
-                      : 'pro'
-                  );
-                  setTimeout(() => {
-                    document
-                      .getElementById(sectionId)
-                      ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                  }, 70);
-                }}
-                onOpenAuthModal={openAuthModal}
-                onSessionConnected={handleTelegramAuthenticated}
-                telegramChatId={telegramChatId}
-                onChangeTelegramChatId={setTelegramChatId}
-              />
-            </section>
-          </motion.div>
-        )}
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs sm:text-sm">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-white/10 text-slate-500 dark:text-slate-400">
+                        <th className="py-2.5 pr-4 font-semibold">Foiz oralig‘i</th>
+                        <th className="py-2.5 pr-4 font-semibold">Baho</th>
+                        <th className="py-2.5 pr-4 font-semibold">GPA qiymati</th>
+                        <th className="py-2.5 font-semibold">Tavsif</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200/60 dark:divide-white/5 font-mono tabular-nums">
+                      {[
+                        ['90% – 100%', '5 (A’lo)', '4.50 – 5.00', 'Grant va stipendiya uchun eng yuqori daraja'],
+                        ['70% – 89%', '4 (Yaxshi)', '3.50 – 4.49', 'Barqaror o‘zlashtirish darajasi'],
+                        ['60% – 69%', '3 (Qoniqarli)', '3.00 – 3.49', 'Qo‘shimcha takrorlash tavsiya etiladi'],
+                        ['0% – 59%', '2 (Qayta topshirish)', '2.00 – 2.99', 'Vazifa va testlarni ko‘paytiring'],
+                      ].map(([pct, grade, gpa, desc]) => (
+                        <tr key={pct}>
+                          <td className="py-2.5 pr-4 text-slate-900 dark:text-white">{pct}</td>
+                          <td className="py-2.5 pr-4 font-sans text-slate-800 dark:text-slate-100">{grade}</td>
+                          <td className="py-2.5 pr-4 text-blue-700 dark:text-blue-300">{gpa}</td>
+                          <td className="py-2.5 font-sans text-slate-600 dark:text-slate-300">{desc}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
 
-        {/* TELEGRAM BOT FULL STUDIO VIEW */}
-        {surface === 'bot' && (
-          <motion.div
-            id="bot-full-studio-view"
-            key="surface_bot"
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -10 }}
-            transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-            className="scroll-mt-28"
-          >
-            <TelegramBotStudio
-              studentName={studentName}
-              studentGroup={effectiveGroupName}
-              telegramSession={telegramSession}
-              schedules={schedules}
-              homeworks={homeworks}
-              exams={exams}
-              grades={grades}
-              leaderboard={leaderboard}
-              currentXp={currentXp}
-              currentGpa={currentGpa}
-              messages={botMessages}
-              onAppendMessage={(msg) => setBotMessages((prev) => [...prev, msg])}
-              onNavigateToSection={(sectionId) => {
-                setSurface('web');
-                setActiveNavId(
-                  sectionId === 'jadval-bolimi'
-                    ? 'schedule'
-                    : sectionId === 'vazifalar-bolimi'
-                    ? 'tasks'
-                    : sectionId === 'reyting'
-                    ? 'grades'
-                    : 'pro'
-                );
-                setTimeout(() => {
-                  document
-                    .getElementById(sectionId)
-                    ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                }, 70);
-              }}
-              onOpenAuthModal={openAuthModal}
-              onSessionConnected={handleTelegramAuthenticated}
-              telegramChatId={telegramChatId}
-              onChangeTelegramChatId={setTelegramChatId}
-            />
-          </motion.div>
-        )}
+              <PageNavFooter currentPage="grades" onNavigate={handleProNavSelect} />
+            </motion.div>
+          )}
+
+          {/* 7. PRO TOOLS & OWL PAGE */}
+          {activeNavId === 'pro' && (
+            <motion.div
+              key="page_pro"
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              className="space-y-10"
+            >
+              <PageHeaderBanner
+                kicker="Boyqush Yordamchi · Pro Vositalar · 3D Ruletka"
+                title="Diqqat, konspekt va g‘ayritabiiy talaba studiyasi"
+                description="Pomodoro taymer, konspektlar, fleshkartalar, GPA maqsad kalkulyatori, REM uyqu hisoblagich va Random shartlar bilan 3D omad barabani."
+                accentClass="from-violet-600/12 via-blue-500/8 to-transparent"
+                onTryBot={() => handleProNavSelect('bot')}
+                stats={[
+                  { label: 'Fokus sessiyalar', value: focusSessions, hint: 'Pomodoro' },
+                  { label: 'Konspektlar', value: notes.length, hint: 'Saqlangan' },
+                  { label: 'Fleshkartalar', value: flashcards.length, hint: 'Yodlash uchun' },
+                  { label: '3D Ruletka', value: 'Tayyor', hint: 'Random shartlar bilan' },
+                ]}
+              />
+
+              <section id="pro-boyqush-bolimi" className="space-y-4 scroll-mt-28">
+                <div className="grid grid-cols-1 xl:grid-cols-12 gap-8 items-start">
+                  <div id="owl-assistant-panel" className="xl:col-span-5 scroll-mt-28">
+                    <OwlAssistantPanel
+                      studentName={studentName}
+                      studentGroup={effectiveGroupName}
+                      currentGpa={currentGpa}
+                      currentXp={currentXp}
+                      schedules={schedules}
+                      homeworks={homeworks}
+                      exams={exams}
+                      grades={grades}
+                    />
+                  </div>
+                  <div id="pro-tools-panel" className="xl:col-span-7 scroll-mt-28">
+                    <ProToolsSection
+                      notes={notes}
+                      flashcards={flashcards}
+                      currentGpa={currentGpa}
+                      focusSessions={focusSessions}
+                      onAddNote={handleAddNote}
+                      onDeleteNote={handleDeleteNote}
+                      onAddFlashcard={handleAddFlashcard}
+                      onToggleFlashcardMastered={handleToggleFlashcardMastered}
+                      onDeleteFlashcard={handleDeleteFlashcard}
+                      onCompleteFocusSession={handleCompleteFocusSession}
+                    />
+                  </div>
+                </div>
+              </section>
+
+              <ExtraordinaryStudentTools
+                studentName={studentName}
+                telegramChatId={telegramChatId}
+                onEarnXp={(pts, msg) => {
+                  setBonusXp((x) => x + pts);
+                  showToast(`${msg} · +${pts} XP`);
+                }}
+                onToolNotification={(title, text) => {
+                  setBotMessages((prev) => [
+                    ...prev,
+                    {
+                      id: `tool_ui_${Date.now()}`,
+                      sender: 'bot',
+                      command: '/pro',
+                      title,
+                      text,
+                      stickerPath: STICKER_WELCOME_IMAGE,
+                      sentLive: false,
+                      timestamp: new Date().toLocaleTimeString('uz-UZ', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      }),
+                    },
+                  ]);
+                  showToast(title);
+                }}
+              />
+
+              <PageNavFooter currentPage="pro" onNavigate={handleProNavSelect} />
+            </motion.div>
+          )}
+
+          {/* 8. TELEGRAM BOT PAGE (Full Interactive Simulator + Real Live Bot Studio) */}
+          {activeNavId === 'bot' && (
+            <motion.div
+              id="bot-full-studio-view"
+              key="page_bot"
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              className="space-y-10 scroll-mt-28"
+            >
+              <PageHeaderBanner
+                kicker="Telegram Bot · @QadamTalabaBot · 10 ta til"
+                title="Botni saytda sinab ko‘rish va jonli ulash"
+                description="Pastdagi interaktiv chatda botning barcha buyruqlari, 10 ta til tanlovi, dars aniqlash, rasm, audio, video va PDF ishlov berishini darhol sinab ko‘ring. Undan pastda esa haqiqiy Telegram ulash studiyasi joylashgan."
+                accentClass="from-sky-500/14 via-blue-600/8 to-transparent"
+                stats={[
+                  { label: 'Qo‘llanadigan tillar', value: 10, hint: '/start da tanlanadi' },
+                  { label: 'Rejim', value: '24/7', hint: 'Navbatsiz tezkor yo‘l' },
+                  { label: 'Stikerlar', value: 15, hint: 'Premium to‘plam' },
+                  { label: 'Jonli xabarlar', value: botMessages.length, hint: 'Suhbat tarixi' },
+                ]}
+              />
+
+              {/* Full Interactive In-Browser Bot Simulator */}
+              <section id="bot-simulator-full" className="space-y-3 scroll-mt-28">
+                <div>
+                  <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+                    Interaktiv bot sinov maydoni
+                  </h2>
+                  <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-0.5">
+                    Haqiqiy bot kabi inline tugmalarni bosing, media yuborib tezligini ko‘ring yoki "Dushanba 10:00 Ona tili" deb yozing
+                  </p>
+                </div>
+                <BotSimulatorPlayground
+                  studentName={studentName}
+                  studentGroup={effectiveGroupName}
+                  schedules={schedules}
+                  homeworks={homeworks}
+                  exams={exams}
+                  grades={grades}
+                  leaderboard={leaderboard}
+                  currentGpa={currentGpa}
+                  currentXp={currentXp}
+                  onAddQuickLesson={handleQuickAddLessonFromBot}
+                  onDeleteSchedule={(id) => void handleDeleteSchedule(id)}
+                  onAddQuickHomework={handleQuickAddHomeworkFromBot}
+                  onToggleHomework={handleToggleHomeworkById}
+                  onDeleteHomework={(id) => void handleDeleteHomework(id)}
+                  onAddQuickGrade={handleQuickAddGradeFromBot}
+                  onEarnXp={handleEarnXpFromBot}
+                  onNavigatePage={handleProNavSelect}
+                />
+              </section>
+
+              {/* Real Telegram Bot Studio & Account Linking */}
+              <section id="telegram-bot-bolimi" className="space-y-4 scroll-mt-28">
+                <div>
+                  <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+                    Haqiqiy Telegram Bot, Xavfsizlik va 15 ta Premium Stiker
+                  </h2>
+                  <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-0.5">
+                    Botni o‘z Telegram hisobingizga ulang, majburiy kanallarni boshqaring, kiruvchi audio/video oqimini jonli kuzating
+                  </p>
+                </div>
+                <TelegramBotStudio
+                  studentName={studentName}
+                  studentGroup={effectiveGroupName}
+                  telegramSession={telegramSession}
+                  schedules={schedules}
+                  homeworks={homeworks}
+                  exams={exams}
+                  grades={grades}
+                  leaderboard={leaderboard}
+                  currentXp={currentXp}
+                  currentGpa={currentGpa}
+                  messages={botMessages}
+                  onAppendMessage={(msg) => setBotMessages((prev) => [...prev, msg])}
+                  onNavigateToSection={(sectionId) => {
+                    handleFocusTourTarget(sectionId, 'web');
+                  }}
+                  onOpenAuthModal={openAuthModal}
+                  onSessionConnected={handleTelegramAuthenticated}
+                  telegramChatId={telegramChatId}
+                  onChangeTelegramChatId={setTelegramChatId}
+                />
+              </section>
+
+              {/* Command Reference Table */}
+              <section className="liquid-glass rounded-[32px] p-6 sm:p-8 space-y-4">
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                  Bot buyruqlari qo‘llanmasi
+                </h2>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs sm:text-sm">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-white/10 text-slate-500 dark:text-slate-400">
+                        <th className="py-2.5 pr-4 font-semibold">Buyruq</th>
+                        <th className="py-2.5 pr-4 font-semibold">Vazifasi</th>
+                        <th className="py-2.5 font-semibold">Tezlik</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200/60 dark:divide-white/5">
+                      {[
+                        ['/start', '10 ta tildan birini tanlash va bosh menyuni ochish', 'Tezkor yo‘l'],
+                        ['/jadval', 'Bugungi va haftalik dars jadvalini ko‘rsatish', 'Tezkor yo‘l'],
+                        ['/vazifa', 'Bajarilmagan uyga vazifalar ro‘yxatini olish', 'Darhol'],
+                        ['/imtihon', 'Yaqin imtihon sanasi, vaqti va xonasini chiqarish', 'Darhol'],
+                        ['/viktorina', 'Yakka yoki guruh/kanal test bellashuvini boshlash', 'Jonli'],
+                        ['/ovqat', 'Arzon talaba taomlari va retseptlar yuborish', 'Jonli'],
+                        ['/til', 'Bot tilini 10 ta tildan biriga o‘zgartirish', 'Tezkor yo‘l'],
+                        ['/id', 'Foydalanuvchi ID va majburiy kanallar holati', 'Tezkor yo‘l'],
+                      ].map(([cmd, desc, speed]) => (
+                        <tr key={cmd}>
+                          <td className="py-2.5 pr-4 font-mono font-semibold text-blue-700 dark:text-blue-300">
+                            {cmd}
+                          </td>
+                          <td className="py-2.5 pr-4 text-slate-700 dark:text-slate-200">{desc}</td>
+                          <td className="py-2.5 text-emerald-700 dark:text-emerald-300 font-medium">
+                            {speed}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              <PageNavFooter currentPage="bot" onNavigate={handleProNavSelect} />
+            </motion.div>
+          )}
         </AnimatePresence>
       </main>
 

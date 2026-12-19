@@ -871,6 +871,17 @@ async function startServer() {
     }
   });
 
+  app.get('/api/bot/schedules', (req, res) => {
+    const chatId = typeof req.query?.chatId === 'string' ? req.query.chatId : undefined;
+    res.json(telegramBot.getWeeklySchedules(chatId));
+  });
+
+  app.post('/api/bot/schedules/clear', (req, res) => {
+    const chatId = typeof req.body?.chatId === 'string' ? req.body.chatId : undefined;
+    telegramBot.clearWeeklySchedules(chatId);
+    res.json({ ok: true });
+  });
+
   // Interactive Bot Conversation Turn (in-app Bot Studio supports /profil, /til, /viktorina, /ovqat, /ruletka, /uyqu, /najot, /kapsula & callbacks)
   app.post('/api/bot/message', async (req, res) => {
     try {

@@ -278,30 +278,31 @@ const DEEP_TOUR_STEPS: TourStep[] = [
     id: 'deep-11-food-menu',
     targetElementId: 'ovqat-bolimi',
     surfaceTarget: 'web',
-    badgeLabel: '11 / 16 · Talaba Ovqat Menyusi',
-    title: 'Arzon talaba taomlari va Kunlik byudjet kalkulyatori',
+    badgeLabel: '11 / 16 · Talaba Ovqat (30 xil)',
+    title: '30 ta talaba taomi, byudjet kiritish va do‘kon savati',
     description:
-      'Yotoqxona va ijarada yashovchi talabalar uchun hamyonbop, tez va to‘yimli taomlar to‘plami.',
+      'Yotoqxona va ijarada yashovchi talabalar uchun 30 xil haqiqiy o‘zbek va talaba taomlari jamlangan.',
     details: [
-      '• Yuqoridagi «Kunlik ovqat byudjeti» slayderini surib cho‘ntagingizga mos nechta taom sig‘ishini ko‘ring.',
-      '• Filtrlar: «Barchasi», «10 ming so‘mgacha», «15 daq gacha» va «Imtihon energiyasi».',
-      '• Har bir taom kartasida taxminiy narxi (so‘mda), tayyorlash daqiqasi va kaloriyasi yozilgan.',
+      '• «Kunlik byudjet» katagiga o‘zingizdagi pulni (masalan, 30 000 so‘m) kiriting — har bir xarid qolgan pulingizni jonli hisoblaydi.',
+      '• Qidiruv va filtr tugmalari («Barchasi», «Go‘shtli», «Tezkor», «Sho‘rva», «Arzon») bilan 30 ta taomdan xohlaganingizni tanlang.',
+      '• Har bir taomga qarab do‘kondagi kerakli masalliqlar ro‘yxati, tavsiya etilgan pichoq va suv me’yori avtomatik o‘zgaradi.',
     ],
-    tip: 'Istalgan taom kartasini bossangiz, o‘ng tomondagi Jonli Oshxona Studiyasida darhol o‘sha taom pishirishga tayyorlanadi.',
+    tip: 'Istalgan taom kartasini bossangiz, yuqoridagi 3D Oshxona Studiyasi o‘sha taom retsepti bilan darhol qayta yuklanadi.',
   },
   {
     id: 'deep-12-food-studio',
     targetElementId: 'ovqat-bolimi',
     surfaceTarget: 'web',
-    badgeLabel: '12 / 16 · Jonli Oshxona Studiyasi',
-    title: 'Haqiqiy qozon, olov, bug‘ va masalliqli pishirish maydoni',
+    badgeLabel: '12 / 16 · 3D Oshxona Studiyasi',
+    title: 'Pichoq, to‘g‘rash, rakovina idishidan suv, ziravor va erib aralashish',
     description:
-      'O‘ng tomondagi interaktiv oshxonada tanlangan taomni bosqichma-bosqich o‘zingiz pishirasiz.',
+      'Haqiqiy bosqichma-bosqich pishirish studiyasi — barcha harakatlar animatsiya va ovoz bilan ishlaydi.',
     details: [
-      '• 1-qadam: Pastdagi masalliq tugmalarini bosing — ular qozonga tushib qovurila boshlaydi.',
-      '• 2-qadam: Olov darajasini (O‘chir / Past / O‘rta / Baland) sozlang — gaz olovi kattalashib pufakcha va bug‘ ko‘payadi.',
-      '• 3-qadam: «Aralashtirish (+12%)» tugmasini bosing — yog‘och qoshiq qozonni aralashtirib tayyorlanish foizini oshiradi.',
-      '• 100% ga yetganda «Tortish (+15 XP)» ni bosing yoki «Telegramga retsept» bilan retseptni botga tashlang.',
+      '• 1-qadam: 4 xil pichoqdan (Chef, Qassob, Santoku, Tishli) birini tanlang va mahsulotni taxtada asta-sekin bo‘laklab to‘g‘rang (5 bosqich).',
+      '• 2-qadam: To‘g‘ralgan mahsulotni bosib/surib qozonga soling. Go‘shtlar ham haqiqiy teksturasi bilan tushadi.',
+      '• 3-qadam: O‘ng tomondagi alohida rakovinadan kran orqali shisha SUV IDISHIni to‘ldiring, so‘ng «Qozonga quyish» bilan qozonga olib quying.',
+      '• 4-qadam: 8 xil ziravor javonidan (Zira, Tuz, Murch, Paprika, Sarimsoq, Koriandr...) seping va «Aralashtirish» ni bosing — mahsulotlar markazga yig‘ilib, to‘liq erib bir xil quyuq massa bo‘ladi.',
+      '• 5-qadam: Taom tayyor bo‘lgach «Suzish» ni bosing — cho‘michda animatsiya bilan o‘zbekcha laganga suziladi (+15 XP).',
     ],
     tip: 'Telegram botning o‘zida ham «/ovqat» yozsangiz xuddi shu arzon retseptlar menyusi ochiladi.',
   },
@@ -675,7 +676,7 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
                   </div>
                 )}
 
-                {/* Final Standard Tour Prompt: "Agar tushunmagan bo'lsangiz, meni yana bosing!" */}
+                {/* Standard Tour Prompt: Explicitly instruct pressing Qo'llanma again for deep explanation */}
                 {tourMode === 'standard' && isLast && (
                   <motion.div
                     initial={{ opacity: 0, scale: 0.97 }}
@@ -683,10 +684,10 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
                     className="p-3.5 rounded-2xl bg-gradient-to-br from-amber-50 via-orange-50 to-yellow-50 dark:from-amber-950/45 dark:to-orange-950/35 border border-amber-300/80 dark:border-amber-500/40 space-y-2.5"
                   >
                     <p className="text-xs sm:text-[13px] font-bold text-amber-950 dark:text-amber-100 leading-snug">
-                      Agar tushunmagan bo‘lsangiz, meni yana bosing!
+                      Chuqur batafsil o‘rgatishni olish uchun «Qo‘llanma» tugmasini yana bosing!
                     </p>
                     <p className="text-[11px] text-amber-800 dark:text-amber-200 leading-relaxed">
-                      Yana bossangiz, har bir sahifa, har bir tugma va yashirin funksiyagacha ({DEEP_TOUR_STEPS.length} qadamda) chuqur birma-bir detaligacha tushuntirib beraman.
+                      «Qo‘llanma» ni yana bossangiz (yoki quyidagi tugmani tanlasangiz), har bir sahifa, har bir tugma va barcha yashirin funksiyagacha ({DEEP_TOUR_STEPS.length} qadamda) chuqur birma-bir detaligacha tushuntirib beraman.
                     </p>
                     <motion.button
                       whileHover={{ scale: 1.02 }}
@@ -696,9 +697,22 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
                       className="w-full min-h-[44px] px-4 py-2 rounded-2xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold shadow-md shadow-amber-500/25 inline-flex items-center justify-center gap-2 cursor-pointer"
                     >
                       <RotateCcw className="w-4 h-4" />
-                      Meni yana bosing — Chuqur batafsil tushuntirish
+                      Qo‘llanmani yana bosish — Chuqur batafsil o‘rgatish
                     </motion.button>
                   </motion.div>
+                )}
+
+                {tourMode === 'standard' && !isLast && (
+                  <div className="px-3 py-2 rounded-xl bg-amber-50/90 dark:bg-amber-950/30 border border-amber-200/70 dark:border-amber-500/25 flex items-center justify-between gap-2 text-[11px] text-amber-900 dark:text-amber-200">
+                    <span>Chuqur batafsil o‘rgatishni olish uchun <strong>«Qo‘llanma»</strong> ni yana bosing.</span>
+                    <button
+                      type="button"
+                      onClick={handleEnterDeepMode}
+                      className="shrink-0 font-bold underline decoration-amber-500 cursor-pointer hover:text-amber-700 dark:hover:text-amber-100"
+                    >
+                      Chuqur
+                    </button>
+                  </div>
                 )}
               </motion.div>
             </AnimatePresence>
@@ -787,7 +801,7 @@ export const OnboardingTourModal: React.FC<OnboardingTourModalProps> = ({
           </div>
 
           <div className="pt-1 border-t border-slate-100 dark:border-slate-800 text-center text-[11px] font-semibold text-slate-400 dark:text-slate-500 shrink-0">
-            @QadamTalabaBot · open · {tourMode === 'deep' ? 'Chuqur Batafsil Yo‘riqnoma' : 'Tezkor Tanishtiruv'}
+            Talaba | Xavfsizlik bot · open ilova · {tourMode === 'deep' ? 'Chuqur Batafsil Yo‘riqnoma' : 'Tezkor Tanishtiruv'}
           </div>
         </motion.div>
       </div>

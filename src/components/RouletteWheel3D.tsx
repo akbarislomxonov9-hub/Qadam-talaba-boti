@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { createSafeWebGLRenderer, disposeSafeWebGLRenderer } from './three/webglUtils';
 
 export interface RouletteSpinRequest {
   id: number;
@@ -32,21 +33,6 @@ const _vec3 = new THREE.Vector3();
 const _quat = new THREE.Quaternion();
 const _scale = new THREE.Vector3();
 const _mat4 = new THREE.Matrix4();
-
-function detectSoftwareGl(): boolean {
-  try {
-    const canvas = document.createElement('canvas');
-    const gl = canvas.getContext('webgl2');
-    if (!gl) return true;
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-    const gpu = String(gl.getParameter(param));
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-  } catch {
-    return true;
-  }
-}
 
 function playMechanicalPegTick(audioCtxRef: { current: AudioContext | null }, velocityFactor: number) {
   try {
@@ -173,17 +159,12 @@ export function RouletteWheel3D({
     const container = mountRef.current;
     if (!container) return;
 
-    const isSoftwareGl = detectSoftwareGl();
-    let renderer: THREE.WebGLRenderer;
-    try {
-      renderer = new THREE.WebGLRenderer({
-        antialias: !isSoftwareGl,
-        powerPreference: 'high-performance',
-      });
-    } catch {
+    const safe = createSafeWebGLRenderer();
+    if (!safe) {
       setWebglFailed(true);
       return;
     }
+    const { renderer, isSoftwareGl } = safe;
 
     const w = Math.max(container.clientWidth, 260);
     const h = Math.max(container.clientHeight, 260);
@@ -653,7 +634,7 @@ export function RouletteWheel3D({
       confettiGeo.dispose();
       bulbGeo.dispose();
       pegGeo.dispose();
-      renderer.dispose();
+      disposeSafeWebGLRenderer(renderer);
       if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
         void audioCtxRef.current.close().catch(() => undefined);
       }
@@ -669,16 +650,270 @@ export function RouletteWheel3D({
           aria-label="3D Omad Ruletkasi"
         />
       ) : (
-        <div className="w-full h-full flex items-center justify-center text-xs text-slate-300">
-          3D Ruletka tayyorlanmoqda...
-        </div>
+        <RouletteWheel2DFallback
+          names={names}
+          spinRequest={spinRequest}
+          spinning={spinning}
+          onSpinComplete={onSpinComplete}
+          audioCtxRef={audioCtxRef}
+        />
       )}
       <span className="pointer-events-none absolute top-2.5 left-3 px-2.5 py-1 rounded-lg bg-slate-950/80 text-[11px] font-semibold text-amber-300 border border-white/10">
         {subtitleLabel}
       </span>
       <span className="pointer-events-none absolute bottom-2.5 right-3 px-2.5 py-1 rounded-lg bg-slate-950/75 text-[10px] font-medium text-slate-300">
-        360° aylantiring · Astalashib to‘xtaydi
+        {webglFailed ? 'Silliq aylantirish · Astalashib to‘xtaydi' : '360° aylantiring · Astalashib to‘xtaydi'}
       </span>
     </div>
+  );
+}
+
+interface RouletteWheel2DFallbackProps {
+  names: string[];
+  spinRequest: RouletteSpinRequest | null;
+  spinning: boolean;
+  onSpinComplete?: () => void;
+  audioCtxRef: { current: AudioContext | null };
+}
+
+function RouletteWheel2DFallback({
+  names,
+  spinRequest,
+  spinning,
+  onSpinComplete,
+  audioCtxRef,
+}: RouletteWheel2DFallbackProps) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const stateRef = useRef({ names, spinRequest, spinning, onSpinComplete });
+  stateRef.current = { names, spinRequest, spinning, onSpinComplete };
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    let rafId = 0;
+    let disposed = false;
+    let wheelAngle = 0;
+    let spinActive = false;
+    let spinStart = 0;
+    let spinDuration = 5.2;
+    let startAngle = 0;
+    let targetAngle = 0;
+    let lastHandledSpinId = -1;
+    let lastPegIndex = -1;
+    let clapperDeflect = 0;
+    let prevTime = performance.now();
+
+    const confetti = Array.from({ length: 36 }, (_, i) => ({
+      x: 0,
+      y: 0,
+      vx: 0,
+      vy: 0,
+      life: 0,
+      color: SLICE_PALETTE[i % SLICE_PALETTE.length],
+    }));
+
+    const resize = () => {
+      const parent = canvas.parentElement;
+      if (!parent) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = Math.max(parent.clientWidth, 260);
+      const h = Math.max(parent.clientHeight, 260);
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+    resize();
+    const ro = new ResizeObserver(resize);
+    if (canvas.parentElement) ro.observe(canvas.parentElement);
+
+    const draw = (now: number) => {
+      if (disposed) return;
+      const dt = Math.min(0.05, Math.max(0.001, (now - prevTime) * 0.001));
+      prevTime = now;
+      const t = now * 0.001;
+
+      const cur = stateRef.current;
+      const safeNames = cur.names.length >= 2 ? cur.names : ['Variant 1', 'Variant 2'];
+      const count = safeNames.length;
+      const segRad = (Math.PI * 2) / count;
+
+      if (cur.spinRequest && cur.spinRequest.id !== lastHandledSpinId) {
+        lastHandledSpinId = cur.spinRequest.id;
+        startAngle = wheelAngle;
+        const deltaRad = (cur.spinRequest.targetDegrees * Math.PI) / 180;
+        targetAngle = startAngle + deltaRad;
+        spinStart = now;
+        spinDuration = Math.max(1.5, cur.spinRequest.durationSec || 5.4);
+        spinActive = true;
+      }
+
+      if (spinActive) {
+        const elapsed = (now - spinStart) * 0.001;
+        const progress = Math.min(1, elapsed / spinDuration);
+        const eased = 1 - Math.pow(1 - progress, 4);
+        wheelAngle = startAngle + (targetAngle - startAngle) * eased;
+
+        const norm = (((-wheelAngle) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+        const pegIdx = Math.floor(norm / segRad) % count;
+        if (pegIdx !== lastPegIndex && progress < 0.995) {
+          lastPegIndex = pegIdx;
+          clapperDeflect = 0.55;
+          playMechanicalPegTick(audioCtxRef, (1 - progress) * 2.5);
+        }
+
+        if (progress >= 1) {
+          spinActive = false;
+          wheelAngle = targetAngle;
+          const w = canvas.clientWidth || 320;
+          const h = canvas.clientHeight || 320;
+          for (const c of confetti) {
+            c.x = w / 2;
+            c.y = h / 2 - 20;
+            const a = Math.random() * Math.PI * 2;
+            const sp = 90 + Math.random() * 190;
+            c.vx = Math.cos(a) * sp;
+            c.vy = Math.sin(a) * sp - 120;
+            c.life = 1.6 + Math.random() * 0.6;
+          }
+          cur.onSpinComplete?.();
+        }
+      } else {
+        wheelAngle += dt * 0.12;
+      }
+
+      clapperDeflect *= Math.exp(-16 * dt);
+
+      const w = canvas.clientWidth || 320;
+      const h = canvas.clientHeight || 320;
+      const cx = w / 2;
+      const cy = h / 2 + 8;
+      const r = Math.min(w, h) * 0.41;
+
+      const bg = ctx.createRadialGradient(cx, cy, 12, cx, cy, Math.max(w, h) * 0.68);
+      bg.addColorStop(0, '#1e293b');
+      bg.addColorStop(1, '#09101d');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, w, h);
+
+      // Outer brass bezel ring
+      ctx.beginPath();
+      ctx.arc(cx, cy, r + 14, 0, Math.PI * 2);
+      ctx.fillStyle = '#78350f';
+      ctx.fill();
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = '#f59e0b';
+      ctx.stroke();
+
+      // Marquee chasing lights
+      const bulbCount = 16;
+      for (let i = 0; i < bulbCount; i++) {
+        const a = (i * Math.PI * 2) / bulbCount;
+        const bx = cx + Math.cos(a) * (r + 14);
+        const by = cy + Math.sin(a) * (r + 14);
+        const chase = Math.floor(t * (spinActive ? 14 : 4)) % bulbCount;
+        const lit = i % 2 === chase % 2 || i === chase;
+        ctx.beginPath();
+        ctx.arc(bx, by, lit ? 4.2 : 3.2, 0, Math.PI * 2);
+        ctx.fillStyle = lit ? '#fef08a' : '#451a03';
+        ctx.fill();
+      }
+
+      // Rotating slices
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(wheelAngle);
+
+      for (let i = 0; i < count; i++) {
+        const sA = -Math.PI / 2 + i * segRad;
+        const eA = sA + segRad;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.arc(0, 0, r, sA, eA);
+        ctx.closePath();
+        ctx.fillStyle = SLICE_PALETTE[i % SLICE_PALETTE.length];
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+        ctx.stroke();
+
+        ctx.save();
+        ctx.rotate(sA + segRad / 2);
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#ffffff';
+        const raw = safeNames[i] || `Variant ${i + 1}`;
+        const label = raw.length > 15 ? `${raw.slice(0, 14)}…` : raw;
+        ctx.font = `bold ${count > 8 ? 10 : 12}px Plus Jakarta Sans, sans-serif`;
+        ctx.fillText(label, r - 14, 0);
+        ctx.restore();
+
+        // Brass peg dot
+        const px = Math.cos(sA) * (r - 2);
+        const py = Math.sin(sA) * (r - 2);
+        ctx.beginPath();
+        ctx.arc(px, py, 3.2, 0, Math.PI * 2);
+        ctx.fillStyle = '#fde047';
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // Center golden medallion
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * 0.18, 0, Math.PI * 2);
+      ctx.fillStyle = '#f59e0b';
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#fef3c7';
+      ctx.stroke();
+
+      // Top red spring clapper
+      ctx.save();
+      ctx.translate(cx, cy - r - 14);
+      ctx.rotate(-clapperDeflect);
+      ctx.fillStyle = '#ef4444';
+      ctx.strokeStyle = '#fee2e2';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, 26);
+      ctx.lineTo(-10, -4);
+      ctx.lineTo(10, -4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+
+      // Confetti burst
+      for (const c of confetti) {
+        if (c.life <= 0) continue;
+        c.life -= dt;
+        c.x += c.vx * dt;
+        c.y += c.vy * dt;
+        c.vy += 320 * dt;
+        ctx.globalAlpha = Math.max(0, Math.min(1, c.life));
+        ctx.fillStyle = c.color;
+        ctx.fillRect(c.x - 4, c.y - 3, 8, 6);
+      }
+      ctx.globalAlpha = 1;
+
+      rafId = requestAnimationFrame(draw);
+    };
+
+    rafId = requestAnimationFrame(draw);
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(rafId);
+      ro.disconnect();
+    };
+  }, [audioCtxRef]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      className="w-full h-full block"
+      aria-label="Animatsiyali Omad Ruletkasi"
+    />
   );
 }

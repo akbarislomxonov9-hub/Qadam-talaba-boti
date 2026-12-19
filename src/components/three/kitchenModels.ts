@@ -4,6 +4,7 @@ import {
   createCrateWoodTexture,
   createCucumberSliceTexture,
   createMarketSignTexture,
+  createRawMeatTexture,
   createSoftRadialTexture,
   createStoneCounterTexture,
   createTileBacksplashTexture,
@@ -12,6 +13,7 @@ import {
   createUzbekCeramicTexture,
   createWoodGrainTexture,
 } from './kitchenTextures';
+import { SPICE_OPTIONS, type KnifeType } from '../../data/studentMeals';
 
 export interface KitchenMaterialLibrary {
   stoneCounter: THREE.MeshStandardMaterial;
@@ -31,6 +33,10 @@ export interface KitchenMaterialLibrary {
   tomatoSkin: THREE.MeshPhysicalMaterial;
   tomatoSlice: THREE.MeshPhysicalMaterial;
   cucumberSlice: THREE.MeshStandardMaterial;
+  rawBeef: THREE.MeshStandardMaterial;
+  rawChicken: THREE.MeshStandardMaterial;
+  rawSausage: THREE.MeshStandardMaterial;
+  waterStream: THREE.MeshPhysicalMaterial;
   marketSign: THREE.MeshStandardMaterial;
   flameBlue: THREE.MeshBasicMaterial;
   flameAmber: THREE.MeshBasicMaterial;
@@ -52,6 +58,9 @@ export function createKitchenMaterials(
   const tomatoSkinTex = createTomatoSkinTexture(maxAnisotropy);
   const tomatoSliceTex = createTomatoSliceTexture(maxAnisotropy);
   const cucumberSliceTex = createCucumberSliceTexture(maxAnisotropy);
+  const rawBeefTex = createRawMeatTexture(maxAnisotropy, 'beef');
+  const rawChickenTex = createRawMeatTexture(maxAnisotropy, 'chicken');
+  const rawSausageTex = createRawMeatTexture(maxAnisotropy, 'sausage');
   const marketSignTex = createMarketSignTexture(maxAnisotropy);
 
   const steamTexture = createSoftRadialTexture(
@@ -188,6 +197,33 @@ export function createKitchenMaterials(
     metalness: 0.02,
   });
 
+  const rawBeef = new THREE.MeshStandardMaterial({
+    map: rawBeefTex,
+    roughness: 0.42,
+    metalness: 0.04,
+  });
+
+  const rawChicken = new THREE.MeshStandardMaterial({
+    map: rawChickenTex,
+    roughness: 0.38,
+    metalness: 0.02,
+  });
+
+  const rawSausage = new THREE.MeshStandardMaterial({
+    map: rawSausageTex,
+    roughness: 0.4,
+    metalness: 0.04,
+  });
+
+  const waterStream = new THREE.MeshPhysicalMaterial({
+    color: 0x7dd3fc,
+    roughness: 0.05,
+    metalness: 0.05,
+    transparent: true,
+    opacity: 0.68,
+    clearcoat: isSoftwareGl ? 0 : 1,
+  });
+
   const marketSign = new THREE.MeshStandardMaterial({
     map: marketSignTex,
     roughness: 0.45,
@@ -222,6 +258,9 @@ export function createKitchenMaterials(
     tomatoSkinTex,
     tomatoSliceTex,
     cucumberSliceTex,
+    rawBeefTex,
+    rawChickenTex,
+    rawSausageTex,
     marketSignTex,
     steamTexture,
     shadowTexture,
@@ -244,6 +283,10 @@ export function createKitchenMaterials(
     tomatoSkin,
     tomatoSlice,
     cucumberSlice,
+    rawBeef,
+    rawChicken,
+    rawSausage,
+    waterStream,
     marketSign,
     flameBlue,
     flameAmber,
@@ -267,6 +310,10 @@ export function createKitchenMaterials(
     tomatoSkin,
     tomatoSlice,
     cucumberSlice,
+    rawBeef,
+    rawChicken,
+    rawSausage,
+    waterStream,
     marketSign,
     flameBlue,
     flameAmber,
@@ -421,15 +468,41 @@ export function buildRawIngredientProp3D(
     cuc.position.y = 0.05;
     cuc.castShadow = true;
     g.add(cuc);
-  } else if (ingId === 'meat' || ingId === 'chicken' || ingId === 'fillet') {
-    const meat = new THREE.Mesh(
-      new THREE.DodecahedronGeometry(0.13, 1),
-      mat(ingId === 'meat' ? 0x991b1b : 0xfecaca, 0.48)
+  } else if (ingId === 'meat' || ingId === 'beef' || ingId === 'lamb' || ingId === 'minced') {
+    const steak = new THREE.Mesh(new THREE.DodecahedronGeometry(0.14, 1), mats.rawBeef);
+    steak.scale.set(1.42, 0.52, 0.96);
+    steak.position.y = 0.072;
+    steak.castShadow = true;
+    g.add(steak);
+  } else if (ingId === 'chicken' || ingId === 'fillet') {
+    const breast = new THREE.Mesh(new THREE.DodecahedronGeometry(0.135, 1), mats.rawChicken);
+    breast.scale.set(1.48, 0.48, 0.88);
+    breast.position.y = 0.068;
+    breast.castShadow = true;
+    g.add(breast);
+  } else if (ingId === 'sausage' || ingId === 'kolbasa') {
+    const link = new THREE.Mesh(new THREE.CapsuleGeometry(0.052, 0.24, 8, 16), mats.rawSausage);
+    link.rotation.z = Math.PI / 2;
+    link.position.y = 0.056;
+    link.castShadow = true;
+    g.add(link);
+  } else if (ingId === 'pepper_veg' || ingId === 'chili_veg') {
+    const pepper = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.075, 0.095, 0.17, 14),
+      mat(ingId === 'chili_veg' ? 0xdc2626 : 0x16a34a, 0.28)
     );
-    meat.scale.set(1.35, 0.55, 0.95);
-    meat.position.y = 0.07;
-    meat.castShadow = true;
-    g.add(meat);
+    pepper.position.y = 0.088;
+    pepper.castShadow = true;
+    g.add(pepper);
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.018, 0.05, 8), mat(0x14532d, 0.6));
+    stem.position.y = 0.19;
+    g.add(stem);
+  } else if (ingId === 'garlic') {
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.085, 16, 12), mat(0xf5ead8, 0.58));
+    bulb.scale.set(1.08, 0.86, 1.08);
+    bulb.position.y = 0.075;
+    bulb.castShadow = true;
+    g.add(bulb);
   } else if (ingId === 'egg') {
     const eggProfile = [
       new THREE.Vector2(0.0, 0.0),
@@ -505,6 +578,110 @@ export function buildRawIngredientProp3D(
   }
 
   g.scale.setScalar(scale);
+  return g;
+}
+
+/**
+ * Builds a progressive slice-by-slice 3D cutting animation group for the cutting board.
+ * stage = 0 => whole uncut ingredient; stage = 1..maxStages => gradually separating slices exposing inner cross-sections!
+ */
+export function buildProgressiveSlicedProp3D(
+  ingId: string,
+  mats: KitchenMaterialLibrary,
+  stage: number,
+  maxStages = 5
+): THREE.Group {
+  const g = new THREE.Group();
+  const clamped = Math.max(0, Math.min(maxStages, Math.round(stage)));
+  if (clamped === 0) {
+    g.add(buildRawIngredientProp3D(ingId, mats, 1.32));
+    return g;
+  }
+
+  const slices = 5;
+  const mat = (c: number, r = 0.48) => new THREE.MeshStandardMaterial({ color: c, roughness: r });
+  const spread = (clamped / maxStages) * 0.055;
+  const cutCount = Math.min(slices - 1, Math.ceil((clamped / maxStages) * (slices - 1)));
+  const isTomato = ingId === 'tomato';
+  const isMeat =
+    ingId === 'meat' ||
+    ingId === 'beef' ||
+    ingId === 'lamb' ||
+    ingId === 'minced' ||
+    ingId === 'chicken' ||
+    ingId === 'fillet';
+  const isSausage = ingId === 'sausage' || ingId === 'kolbasa';
+  const isCucumber = ingId === 'cucumber';
+  const isCarrot = ingId === 'carrot' || ingId === 'carrot2';
+  const isPotato = ingId === 'potato';
+
+  for (let i = 0; i < slices; i++) {
+    const gapIndex = Math.min(i, cutCount);
+    const xBase = (i - (slices - 1) / 2) * 0.055 + (gapIndex - cutCount * 0.5) * spread;
+    const isDetached = i <= cutCount && clamped >= 1;
+    const fanTilt = isDetached ? -0.18 * (clamped / maxStages) : 0;
+
+    let piece: THREE.Mesh;
+    if (isTomato) {
+      piece = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.145, 0.145, 0.044, 24),
+        [mats.tomatoSkin, mats.tomatoSlice, mats.tomatoSlice]
+      );
+      piece.rotation.z = Math.PI / 2 + fanTilt;
+      piece.position.set(xBase, isDetached ? 0.13 - (i % 2) * 0.015 : 0.145, isDetached ? i * 0.012 : 0);
+    } else if (isMeat) {
+      const mMat = ingId === 'chicken' || ingId === 'fillet' ? mats.rawChicken : mats.rawBeef;
+      piece = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.09, 0.16), mMat);
+      piece.position.set(
+        xBase * 1.15,
+        0.048,
+        isDetached ? Math.sin(i * 1.4) * 0.045 * (clamped / maxStages) : 0
+      );
+      piece.rotation.y = isDetached ? (i - 2) * 0.14 * (clamped / maxStages) : 0;
+    } else if (isSausage) {
+      piece = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.068, 0.068, 0.036, 18),
+        mats.rawSausage
+      );
+      piece.rotation.z = Math.PI / 2 + fanTilt;
+      piece.position.set(xBase * 1.1, 0.068, isDetached ? (i % 2) * 0.025 : 0);
+    } else if (isCucumber) {
+      piece = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.088, 0.088, 0.032, 20),
+        [mat(0x14532d, 0.36), mats.cucumberSlice, mats.cucumberSlice]
+      );
+      piece.rotation.z = Math.PI / 2 + fanTilt;
+      piece.position.set(xBase * 1.1, 0.075, isDetached ? (i - 2) * 0.018 : 0);
+    } else if (isCarrot) {
+      piece = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.052, 0.058, 0.036, 16),
+        mat(0xea580c, 0.44)
+      );
+      piece.rotation.z = Math.PI / 2 + fanTilt;
+      piece.position.set(xBase * 1.05, 0.06, isDetached ? (i % 2) * 0.022 : 0);
+    } else if (isPotato) {
+      piece = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.085, 0.12), mat(0xe3c28d, 0.62));
+      piece.position.set(xBase * 1.12, 0.046, isDetached ? Math.cos(i) * 0.03 * (clamped / maxStages) : 0);
+      piece.rotation.y = isDetached ? (i - 2) * 0.16 * (clamped / maxStages) : 0;
+    } else {
+      const c =
+        ingId === 'onion' || ingId === 'oil'
+          ? 0xfde68a
+          : ingId === 'pepper_veg' || ingId === 'herbs' || ingId === 'greens'
+          ? 0x22c55e
+          : ingId === 'banana'
+          ? 0xfacc15
+          : 0xfbbf24;
+      piece = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.035, 18), mat(c, 0.38));
+      piece.rotation.z = Math.PI / 2 + fanTilt;
+      piece.position.set(xBase * 1.1, 0.075, isDetached ? (i - 2) * 0.015 : 0);
+    }
+
+    piece.castShadow = true;
+    piece.receiveShadow = true;
+    g.add(piece);
+  }
+
   return g;
 }
 
@@ -605,9 +782,21 @@ export interface KitchenRangeRig {
   group: THREE.Group;
   burnerKnob: THREE.Group;
   knifePivot: THREE.Group;
+  knifeGroups: Record<KnifeType, THREE.Group>;
   boardWholeAnchor: THREE.Group;
   boardChoppedAnchor: THREE.Group;
   boardHitProxy: THREE.Mesh;
+  faucetGroup: THREE.Group;
+  faucetHandle: THREE.Group;
+  waterStreamMesh: THREE.Mesh;
+  faucetHitProxy: THREE.Mesh;
+  pitcherGroup: THREE.Group;
+  pitcherWaterFill: THREE.Mesh;
+  pitcherPourStream: THREE.Mesh;
+  pitcherHitProxy: THREE.Mesh;
+  pitcherRestPos: THREE.Vector3;
+  spiceJarGroups: Record<string, THREE.Group>;
+  spiceHitTargets: THREE.Object3D[];
   flameTips: THREE.Mesh[];
   flameInnerRing: THREE.Mesh;
   burnerCenterY: number;
@@ -772,42 +961,91 @@ export function createKitchenRangeRig(mats: KitchenMaterialLibrary): KitchenRang
   boardChoppedAnchor.position.set(0.08, 0.045, -0.08);
   boardGroup.add(boardChoppedAnchor);
 
-  // Animated Pivot for Chef Knife (pivots at handle butt so blade chops onto the board center!)
+  // Animated Pivot with 4 Swappable 3D Kitchen Knives (Chef, Cleaver, Santoku, Serrated)
   const knifePivot = new THREE.Group();
   knifePivot.position.set(0.32, 0.11, 0.32);
 
-  const bladeShape = new THREE.Shape();
-  bladeShape.moveTo(0, 0);
-  bladeShape.lineTo(0, 0.16);
-  bladeShape.lineTo(-0.56, 0.12);
-  bladeShape.quadraticCurveTo(-0.72, 0.08, -0.76, 0.0);
-  bladeShape.lineTo(0, 0);
+  const buildKnifeVariant = (type: KnifeType): THREE.Group => {
+    const kg = new THREE.Group();
+    const bladeShape = new THREE.Shape();
+    if (type === 'cleaver') {
+      bladeShape.moveTo(0, 0);
+      bladeShape.lineTo(0, 0.25);
+      bladeShape.lineTo(-0.52, 0.25);
+      bladeShape.lineTo(-0.54, 0.02);
+      bladeShape.lineTo(0, 0);
+    } else if (type === 'santoku') {
+      bladeShape.moveTo(0, 0);
+      bladeShape.lineTo(0, 0.15);
+      bladeShape.lineTo(-0.56, 0.13);
+      bladeShape.quadraticCurveTo(-0.68, 0.08, -0.7, 0.0);
+      bladeShape.lineTo(0, 0);
+    } else if (type === 'serrated') {
+      bladeShape.moveTo(0, 0);
+      bladeShape.lineTo(0, 0.1);
+      bladeShape.lineTo(-0.68, 0.08);
+      bladeShape.lineTo(-0.74, 0.02);
+      for (let sx = -0.68; sx < -0.02; sx += 0.06) {
+        bladeShape.lineTo(sx, 0.0);
+        bladeShape.lineTo(sx + 0.03, 0.022);
+      }
+      bladeShape.lineTo(0, 0);
+    } else {
+      bladeShape.moveTo(0, 0);
+      bladeShape.lineTo(0, 0.16);
+      bladeShape.lineTo(-0.56, 0.12);
+      bladeShape.quadraticCurveTo(-0.72, 0.08, -0.76, 0.0);
+      bladeShape.lineTo(0, 0);
+    }
 
-  const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, {
-    depth: 0.012,
-    bevelEnabled: true,
-    bevelThickness: 0.003,
-    bevelSize: 0.003,
-    bevelSegments: 2,
+    const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, {
+      depth: type === 'cleaver' ? 0.018 : 0.012,
+      bevelEnabled: true,
+      bevelThickness: 0.003,
+      bevelSize: 0.003,
+      bevelSegments: 2,
+    });
+    const bladeMesh = new THREE.Mesh(bladeGeo, mats.brushedSteel);
+    bladeMesh.position.set(-0.02, -0.01, -0.006);
+    bladeMesh.rotation.y = Math.PI / 2;
+    bladeMesh.castShadow = true;
+    kg.add(bladeMesh);
+
+    if (type === 'cleaver') {
+      const hole = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.03, 12), mats.castIron);
+      hole.rotation.z = Math.PI / 2;
+      hole.position.set(-0.004, 0.19, -0.45);
+      kg.add(hole);
+    }
+
+    const bolster = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.06, 0.046), mats.brass);
+    bolster.position.set(0, 0.055, 0.01);
+    kg.add(bolster);
+
+    const handleMat =
+      type === 'santoku'
+        ? mats.beechWood
+        : type === 'cleaver'
+        ? mats.walnutWood
+        : mats.castIron;
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.038, 0.32, 14), handleMat);
+    handle.rotation.x = Math.PI / 2;
+    handle.position.set(0, 0.065, 0.17);
+    handle.castShadow = true;
+    kg.add(handle);
+    return kg;
+  };
+
+  const knifeGroups: Record<KnifeType, THREE.Group> = {
+    chef: buildKnifeVariant('chef'),
+    cleaver: buildKnifeVariant('cleaver'),
+    santoku: buildKnifeVariant('santoku'),
+    serrated: buildKnifeVariant('serrated'),
+  };
+  (Object.keys(knifeGroups) as KnifeType[]).forEach((k) => {
+    knifeGroups[k].visible = k === 'chef';
+    knifePivot.add(knifeGroups[k]);
   });
-  const bladeMesh = new THREE.Mesh(bladeGeo, mats.brushedSteel);
-  bladeMesh.position.set(-0.02, -0.01, -0.006);
-  bladeMesh.rotation.y = Math.PI / 2;
-  bladeMesh.castShadow = true;
-  knifePivot.add(bladeMesh);
-
-  const knifeBolster = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.06, 0.045), mats.brass);
-  knifeBolster.position.set(0, 0.055, 0.01);
-  knifePivot.add(knifeBolster);
-
-  const knifeHandle = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.032, 0.038, 0.32, 14),
-    mats.castIron
-  );
-  knifeHandle.rotation.x = Math.PI / 2;
-  knifeHandle.position.set(0, 0.065, 0.17);
-  knifeHandle.castShadow = true;
-  knifePivot.add(knifeHandle);
 
   // Resting angle on board
   knifePivot.rotation.set(0, -0.22, -1.45);
@@ -823,9 +1061,9 @@ export function createKitchenRangeRig(mats: KitchenMaterialLibrary): KitchenRang
 
   group.add(boardGroup);
 
-  // Copper pepper/cumin mill on right
+  // Copper pepper/cumin mill tucked cleanly behind stove-right
   const millGroup = new THREE.Group();
-  millGroup.position.set(2.12, 0, -0.45);
+  millGroup.position.set(1.58, 0, -1.05);
   const millProfile = [
     new THREE.Vector2(0.0, 0.0),
     new THREE.Vector2(0.16, 0.0),
@@ -844,9 +1082,9 @@ export function createKitchenRangeRig(mats: KitchenMaterialLibrary): KitchenRang
   millGroup.add(millFinial);
   group.add(millGroup);
 
-  // Glass olive oil bottle with golden oil + cork stopper
+  // Glass olive oil bottle next to mill
   const oilGroup = new THREE.Group();
-  oilGroup.position.set(2.48, 0, -0.92);
+  oilGroup.position.set(1.94, 0, -1.28);
   const bottleProfile = [
     new THREE.Vector2(0.0, 0.0),
     new THREE.Vector2(0.18, 0.0),
@@ -941,13 +1179,237 @@ export function createKitchenRangeRig(mats: KitchenMaterialLibrary): KitchenRang
   hoodGroup.add(underLightBar);
   group.add(hoodGroup);
 
+  // 10. Separate Stainless Sink Station + Chrome Faucet ("Rakovina & Kran") on the right countertop
+  const sinkGroup = new THREE.Group();
+  sinkGroup.position.set(2.62, 0.0, -0.25);
+
+  const sinkRim = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.06, 0.96), mats.brushedSteel);
+  sinkRim.position.set(0, 0.025, 0);
+  sinkRim.receiveShadow = true;
+  sinkGroup.add(sinkRim);
+
+  const sinkBasin = new THREE.Mesh(
+    new THREE.BoxGeometry(0.98, 0.055, 0.76),
+    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.42, metalness: 0.58 })
+  );
+  sinkBasin.position.set(0, 0.032, 0);
+  sinkGroup.add(sinkBasin);
+
+  const drainRing = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.015, 20), mats.brass);
+  drainRing.position.set(0, 0.062, -0.05);
+  sinkGroup.add(drainRing);
+
+  const faucetGroup = new THREE.Group();
+  faucetGroup.position.set(0, 0.04, -0.36);
+
+  const faucetBase = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.085, 0.11, 0.12, 22),
+    mats.brushedSteel
+  );
+  faucetBase.position.y = 0.06;
+  faucetBase.castShadow = true;
+  faucetGroup.add(faucetBase);
+
+  const spoutCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0.1, 0),
+    new THREE.Vector3(0, 0.88, 0.02),
+    new THREE.Vector3(0, 1.02, 0.18),
+    new THREE.Vector3(0, 0.92, 0.36),
+    new THREE.Vector3(0, 0.76, 0.36),
+  ]);
+  const faucetSpout = new THREE.Mesh(
+    new THREE.TubeGeometry(spoutCurve, 28, 0.032, 12, false),
+    mats.brushedSteel
+  );
+  faucetSpout.castShadow = true;
+  faucetGroup.add(faucetSpout);
+
+  const aerator = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.036, 0.06, 16), mats.brass);
+  aerator.position.set(0, 0.74, 0.36);
+  faucetGroup.add(aerator);
+
+  const faucetHandle = new THREE.Group();
+  faucetHandle.position.set(0.11, 0.19, 0.02);
+  const leverStem = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.19, 10), mats.brass);
+  leverStem.position.set(0.06, 0.07, 0);
+  leverStem.rotation.z = -0.82;
+  faucetHandle.add(leverStem);
+  faucetGroup.add(faucetHandle);
+
+  // Shimmering animated water stream flowing down into the Sink & Water Pitcher!
+  const streamGeo = new THREE.CylinderGeometry(0.024, 0.036, 0.66, 12, 1, true);
+  streamGeo.translate(0, -0.33, 0);
+  const waterStreamMesh = new THREE.Mesh(streamGeo, mats.waterStream);
+  waterStreamMesh.position.set(0, 0.72, 0.36);
+  waterStreamMesh.visible = false;
+  faucetGroup.add(waterStreamMesh);
+
+  const faucetHitProxy = new THREE.Mesh(
+    new THREE.BoxGeometry(0.65, 1.15, 0.7),
+    new THREE.MeshBasicMaterial({ visible: false })
+  );
+  faucetHitProxy.position.set(0, 0.56, 0.16);
+  faucetHitProxy.userData.action = 'faucet';
+  faucetGroup.add(faucetHitProxy);
+
+  sinkGroup.add(faucetGroup);
+  group.add(sinkGroup);
+
+  // 10b. Movable Glass Water Pitcher ("Suv idishi / Ko'za") filled at the Sink & carried to pour into Qozon!
+  const pitcherRestPos = new THREE.Vector3(2.62, 0.06, -0.25);
+  const pitcherGroup = new THREE.Group();
+  pitcherGroup.position.copy(pitcherRestPos);
+
+  const pitcherProfile = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.15, 0.0),
+    new THREE.Vector2(0.19, 0.12),
+    new THREE.Vector2(0.18, 0.32),
+    new THREE.Vector2(0.13, 0.44),
+    new THREE.Vector2(0.145, 0.5),
+  ];
+  const pitcherBody = new THREE.Mesh(
+    new THREE.LatheGeometry(pitcherProfile, 24),
+    new THREE.MeshPhysicalMaterial({
+      color: 0xe0f2fe,
+      roughness: 0.1,
+      metalness: 0.05,
+      transparent: true,
+      opacity: 0.42,
+      side: THREE.DoubleSide,
+    })
+  );
+  pitcherBody.castShadow = true;
+  pitcherGroup.add(pitcherBody);
+
+  const pitcherRim = new THREE.Mesh(new THREE.TorusGeometry(0.145, 0.012, 8, 24), mats.brass);
+  pitcherRim.rotation.x = Math.PI / 2;
+  pitcherRim.position.y = 0.49;
+  pitcherGroup.add(pitcherRim);
+
+  const handleCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0.14, 0.42, 0),
+    new THREE.Vector3(0.28, 0.35, 0),
+    new THREE.Vector3(0.29, 0.18, 0),
+    new THREE.Vector3(0.18, 0.11, 0),
+  ]);
+  const pitcherHandle = new THREE.Mesh(
+    new THREE.TubeGeometry(handleCurve, 16, 0.018, 8, false),
+    mats.brass
+  );
+  pitcherGroup.add(pitcherHandle);
+
+  // Rising inner water column scaling 0 -> 1 vertically as the pitcher fills at the sink!
+  const pWaterGeo = new THREE.CylinderGeometry(0.14, 0.165, 0.36, 20);
+  pWaterGeo.translate(0, 0.18, 0);
+  const pitcherWaterFill = new THREE.Mesh(
+    pWaterGeo,
+    new THREE.MeshPhysicalMaterial({
+      color: 0x38bdf8,
+      roughness: 0.06,
+      transparent: true,
+      opacity: 0.78,
+    })
+  );
+  pitcherWaterFill.position.y = 0.03;
+  pitcherWaterFill.scale.set(1, 0.01, 1);
+  pitcherWaterFill.visible = false;
+  pitcherGroup.add(pitcherWaterFill);
+
+  // Pouring water stream emerging from pitcher lip when tilted over the Qozon!
+  const pPourGeo = new THREE.CylinderGeometry(0.025, 0.044, 0.9, 10, 1, true);
+  pPourGeo.translate(0, -0.45, 0);
+  const pitcherPourStream = new THREE.Mesh(pPourGeo, mats.waterStream);
+  pitcherPourStream.position.set(-0.14, 0.46, 0);
+  pitcherPourStream.rotation.z = -1.25;
+  pitcherPourStream.visible = false;
+  pitcherGroup.add(pitcherPourStream);
+
+  const pitcherHitProxy = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.25, 0.25, 0.62, 12),
+    new THREE.MeshBasicMaterial({ visible: false })
+  );
+  pitcherHitProxy.position.y = 0.28;
+  pitcherHitProxy.userData.action = 'pitcher';
+  pitcherGroup.add(pitcherHitProxy);
+
+  group.add(pitcherGroup);
+
+  // 11. Full 8-Jar 3D Spice Rack mounted on right backsplash ledge (Zira, Tuz, Paprika, etc.)
+  const spiceRackGroup = new THREE.Group();
+  spiceRackGroup.position.set(1.56, 0.08, -1.96);
+
+  const spiceTray = new THREE.Mesh(new THREE.BoxGeometry(2.38, 0.06, 0.34), mats.walnutWood);
+  spiceTray.position.y = 0.03;
+  spiceTray.receiveShadow = true;
+  spiceRackGroup.add(spiceTray);
+
+  const spiceJarGroups: Record<string, THREE.Group> = {};
+  const spiceHitTargets: THREE.Object3D[] = [];
+
+  SPICE_OPTIONS.forEach((sp, idx) => {
+    const jg = new THREE.Group();
+    const xPos = -0.98 + idx * 0.28;
+    jg.position.set(xPos, 0.06, 0);
+
+    const glassBody = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.082, 0.086, 0.26, 16),
+      new THREE.MeshPhysicalMaterial({
+        color: 0xffffff,
+        roughness: 0.12,
+        transparent: true,
+        opacity: 0.38,
+      })
+    );
+    glassBody.position.y = 0.13;
+    jg.add(glassBody);
+
+    const spiceFill = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.068, 0.072, 0.16, 14),
+      new THREE.MeshStandardMaterial({ color: sp.color, roughness: 0.85 })
+    );
+    spiceFill.position.y = 0.095;
+    jg.add(spiceFill);
+
+    const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.084, 0.084, 0.055, 16), mats.brass);
+    lid.position.y = 0.275;
+    jg.add(lid);
+
+    const hit = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.115, 0.115, 0.38, 10),
+      new THREE.MeshBasicMaterial({ visible: false })
+    );
+    hit.position.y = 0.18;
+    hit.userData.action = 'spice';
+    hit.userData.spiceId = sp.id;
+    hit.userData.spiceLabel = sp.label;
+    jg.add(hit);
+    spiceHitTargets.push(hit);
+
+    spiceJarGroups[sp.id] = jg;
+    spiceRackGroup.add(jg);
+  });
+  group.add(spiceRackGroup);
+
   return {
     group,
     burnerKnob,
     knifePivot,
+    knifeGroups,
     boardWholeAnchor,
     boardChoppedAnchor,
     boardHitProxy,
+    faucetGroup,
+    faucetHandle,
+    waterStreamMesh,
+    faucetHitProxy,
+    pitcherGroup,
+    pitcherWaterFill,
+    pitcherPourStream,
+    pitcherHitProxy,
+    pitcherRestPos,
+    spiceJarGroups,
+    spiceHitTargets,
     flameTips,
     flameInnerRing,
     burnerCenterY: 0.22,
@@ -957,9 +1419,12 @@ export function createKitchenRangeRig(mats: KitchenMaterialLibrary): KitchenRang
 export interface CookingVesselRig {
   potGroup: THREE.Group;
   brothSurface: THREE.Mesh;
+  waterRippleRing: THREE.Mesh;
+  mixedSauceSwirl: THREE.Mesh;
   spoonPivot: THREE.Group;
   ladlePivot: THREE.Group;
   ladleScoopFood: THREE.Mesh;
+  ladlePourStream: THREE.Mesh;
   plateGroup: THREE.Group;
   plateFoodAnchor: THREE.Group;
   interiorAnchor: THREE.Group;
@@ -1042,6 +1507,37 @@ export function createCookingVessel(mats: KitchenMaterialLibrary): CookingVessel
   brothSurface.receiveShadow = true;
   potGroup.add(brothSurface);
 
+  // Expanding concentric ripple ring when faucet pours water or ingredient splashes
+  const waterRippleRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.08, 0.13, 36),
+    new THREE.MeshBasicMaterial({
+      color: 0xe0f2fe,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  waterRippleRing.rotation.x = -Math.PI / 2;
+  waterRippleRing.position.y = 0.35;
+  potGroup.add(waterRippleRing);
+
+  // Swirling rich tomato/spice emulsion vortex ring revealed as user stirs and mixes!
+  const mixedSauceSwirl = new THREE.Mesh(
+    new THREE.RingGeometry(0.14, 0.68, 36),
+    new THREE.MeshStandardMaterial({
+      color: 0xc2410c,
+      roughness: 0.25,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  mixedSauceSwirl.rotation.x = -Math.PI / 2;
+  mixedSauceSwirl.position.y = 0.355;
+  potGroup.add(mixedSauceSwirl);
+
   const interiorAnchor = new THREE.Group();
   interiorAnchor.position.y = 0.36;
   potGroup.add(interiorAnchor);
@@ -1090,13 +1586,29 @@ export function createCookingVessel(mats: KitchenMaterialLibrary): CookingVessel
 
   // Hot food mound carried inside the Cho'mich when scooping to the plate!
   const ladleScoopFood = new THREE.Mesh(
-    new THREE.SphereGeometry(0.17, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2),
-    new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.5 })
+    new THREE.SphereGeometry(0.175, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2),
+    new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.32 })
   );
-  ladleScoopFood.scale.set(1, 0.65, 1);
+  ladleScoopFood.scale.set(1, 0.72, 1);
   ladleScoopFood.position.y = -0.02;
   ladleScoopFood.visible = false;
   ladleCupGroup.add(ladleScoopFood);
+
+  // Shimmering pour stream leaving the tilted ladle bowl onto the Uzbek Laghan!
+  const pourGeo = new THREE.CylinderGeometry(0.036, 0.068, 0.72, 12, 1, true);
+  pourGeo.translate(0, -0.36, 0);
+  const ladlePourStream = new THREE.Mesh(
+    pourGeo,
+    new THREE.MeshPhysicalMaterial({
+      color: 0xd97706,
+      roughness: 0.16,
+      transparent: true,
+      opacity: 0.85,
+    })
+  );
+  ladlePourStream.position.set(-0.14, -0.04, 0);
+  ladlePourStream.visible = false;
+  ladlePivot.add(ladlePourStream);
 
   ladlePivot.add(ladleCupGroup);
 
@@ -1152,9 +1664,12 @@ export function createCookingVessel(mats: KitchenMaterialLibrary): CookingVessel
   return {
     potGroup,
     brothSurface,
+    waterRippleRing,
+    mixedSauceSwirl,
     spoonPivot,
     ladlePivot,
     ladleScoopFood,
+    ladlePourStream,
     plateGroup,
     plateFoodAnchor,
     interiorAnchor,

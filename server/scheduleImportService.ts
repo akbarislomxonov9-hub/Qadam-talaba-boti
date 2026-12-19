@@ -223,9 +223,17 @@ function tryDeterministicParse(
   const items: ParsedScheduleRow[] = [];
   const homeworks: ParsedHomeworkRow[] = [];
 
-  // 2. CSV / Delimited rows
+  // 2. CSV / Delimited rows (; | tab ,)
   for (const line of lines) {
-    const parts = line.split(/[;|]/).map((p) => p.trim());
+    const delimiter = /[;|]/.test(line)
+      ? /[;|]/
+      : line.includes('\t')
+      ? '\t'
+      : line.split(',').length >= 4
+      ? ','
+      : null;
+    if (!delimiter) continue;
+    const parts = line.split(delimiter).map((p) => p.trim().replace(/^"(.*)"$/, '$1'));
     if (parts.length >= 4) {
       const candidate = normalizeRow(
         {
