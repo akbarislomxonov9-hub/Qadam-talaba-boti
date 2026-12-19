@@ -356,7 +356,6 @@ export default function App() {
             { text: '🧠 Viktorina (+XP)', callbackData: 'menu_quiz', color: 'violet' },
             { text: '🎮 O‘yin (+XP)', callbackData: 'menu_game', color: 'cyan' },
           ],
-          [{ text: 'open', webAppUrl: '/', color: 'azure' }],
         ],
         timestamp: '09:00',
       },

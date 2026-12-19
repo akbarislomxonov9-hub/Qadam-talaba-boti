@@ -278,13 +278,14 @@ function mapWebAppUrlToCallback(url: string, fallback = 'menu_schedule'): string
 function resolveTelegramInlineButton(
   btn: InlineButtonSpec,
   fallbackCallback = 'menu_schedule'
-): Record<string, unknown> {
-  if (btn.webAppUrl && !isPrivatePreviewUrl(btn.webAppUrl)) {
-    return { text: btn.text, web_app: { url: btn.webAppUrl } };
+): Record<string, unknown> | null {
+  // Mini App removed from bot per user request — user configures their own app in BotFather.
+  if (btn.webAppUrl) {
+    return null;
   }
   return {
     text: btn.text,
-    callback_data: btn.callbackData || (btn.webAppUrl ? mapWebAppUrlToCallback(btn.webAppUrl, fallbackCallback) : fallbackCallback),
+    callback_data: btn.callbackData || fallbackCallback,
   };
 }
 
@@ -1202,21 +1203,26 @@ export class TelegramBotService {
 
   public async syncChatMenuButton(): Promise<void> {
     if (!this.token) return;
-    const appUrl = getAppUrl();
-    if (isPrivatePreviewUrl(appUrl)) {
-      // Never point Telegram's Menu Button at private ais-dev/ais-pre URLs (which force Google Sign-In)
-      await this.callTelegram('setChatMenuButton', {
-        menu_button: { type: 'commands' },
-      }).catch(() => null);
-      return;
-    }
+    // Completely clear the bot's built-in Mini App menu button globally and for known chats
+    // so the user can attach their own app via @BotFather with zero Google Sign-In popups.
     await this.callTelegram('setChatMenuButton', {
-      menu_button: {
-        type: 'web_app',
-        text: 'open',
-        web_app: { url: appUrl },
-      },
+      menu_button: { type: 'default' },
     }).catch(() => null);
+
+    const chatIds = new Set<string>();
+    if (this.defaultChatId && isValidChatId(this.defaultChatId)) chatIds.add(this.defaultChatId);
+    for (const aid of this.adminIds) {
+      if (isValidChatId(aid)) chatIds.add(aid);
+    }
+    for (const cid of this.usernameToChatId.values()) {
+      if (isValidChatId(cid)) chatIds.add(cid);
+    }
+    for (const cid of chatIds) {
+      await this.callTelegram('setChatMenuButton', {
+        chat_id: cid,
+        menu_button: { type: 'default' },
+      }).catch(() => null);
+    }
   }
 
   public getStatus() {
@@ -1504,7 +1510,6 @@ export class TelegramBotService {
         ],
         [
           { text: t.btnMotivation, callbackData: 'menu_motivation', color: 'amber' },
-          { text: 'open', webAppUrl: appUrl, color: 'azure' },
         ],
       ],
       sentLive: false,
@@ -1533,9 +1538,13 @@ export class TelegramBotService {
       return false;
     }
 
-    const inlineKeyboard = post.buttons.map((row) =>
-      row.map((btn) => resolveTelegramInlineButton(btn, 'menu_schedule'))
-    );
+    const inlineKeyboard = post.buttons
+      .map((row) =>
+        row
+          .map((btn) => resolveTelegramInlineButton(btn, 'menu_schedule'))
+          .filter((b): b is Record<string, unknown> => b !== null)
+      )
+      .filter((row) => row.length > 0);
 
     const replyMarkup = extraReplyMarkup
       ? extraReplyMarkup
@@ -1592,9 +1601,13 @@ export class TelegramBotService {
     const targetChat = isValidChatId(chatId) ? chatId.trim() : this.defaultChatId;
     if (!this.token || !targetChat) return false;
 
-    const inlineKeyboard = post.buttons.map((row) =>
-      row.map((btn) => resolveTelegramInlineButton(btn, 'menu_schedule'))
-    );
+    const inlineKeyboard = post.buttons
+      .map((row) =>
+        row
+          .map((btn) => resolveTelegramInlineButton(btn, 'menu_schedule'))
+          .filter((b): b is Record<string, unknown> => b !== null)
+      )
+      .filter((row) => row.length > 0);
 
     const fullText = `${post.title}\n\n${post.text}`;
 
@@ -1963,9 +1976,13 @@ export class TelegramBotService {
       timestamp: new Date().toISOString(),
     };
 
-    const inlineKeyboard = post.buttons.map((row) =>
-      row.map((btn) => resolveTelegramInlineButton(btn, 'menu_quiz'))
-    );
+    const inlineKeyboard = post.buttons
+      .map((row) =>
+        row
+          .map((btn) => resolveTelegramInlineButton(btn, 'menu_quiz'))
+          .filter((b): b is Record<string, unknown> => b !== null)
+      )
+      .filter((row) => row.length > 0);
 
     const res = await this.callTelegram(
       'sendMessage',
